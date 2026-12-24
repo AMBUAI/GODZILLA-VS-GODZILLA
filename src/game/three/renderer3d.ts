@@ -1,0 +1,1147 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import type { GodzillaGameEngine } from '../engine';
+import {
+  instantiateDriver,
+  instantiateGodzilla,
+  instantiateLandmine,
+  instantiateMinigun,
+  instantiateR32,
+  instantiateRoofMachineGun,
+  loadGameAssets,
+  type LoadedDriverAsset,
+  type LoadedGodzillaAsset,
+  type LoadedLandmineAsset,
+  type LoadedR32Asset,
+  type LoadedRoofGunAsset,
+} from './assetLoader';
+import { buildCockpitRig, type CockpitRig } from './cockpit';
+import { createMaterialLibrary, type GameMaterialLibrary } from './materials';
+import { WORLD_SCALE } from './models';
+import { buildWorld3D, type World3DRig, type WorldExtraAssets } from './world3d';
+
+// Pre-allocated math helpers (zero GC inside render loop!)
+const _vA = new THREE.Vector3();
+const _vB = new THREE.Vector3();
+const _vC = new THREE.Vector3();
+const _jawPos = new THREE.Vector3();
+const _mouthForward = new THREE.Vector3();
+const _samplePos = new THREE.Vector3();
+const _deltaQ = new THREE.Quaternion();
+const _axis = new THREE.Vector3();
+const _dummy = new THREE.Object3D();
+const _color = new THREE.Color();
+
+const MAX_RAIN = 560;
+const MAX_PARTICLES = 260;
+const MAX_PROJECTILES = 140;
+const MAX_MINES = 30;
+const MAX_OIL = 120;
+const MAX_SKIDS = 220;
+const MAX_SHOCKWAVES = 16;
+
+interface MountedWeaponsRig {
+  heavyGunGroup: THREE.Group;
+  heavyGunModel: THREE.Group;
+  heavyGunFlash: THREE.Mesh;
+  launcherLeft: THREE.Group;
+  launcherRight: THREE.Group;
+  missilePodGroup: THREE.Group;
+  mineHatchGroup: THREE.Group;
+  oilNozzleGroup: THREE.Group;
+  minigunLeftGroup: THREE.Group;
+  minigunRightGroup: THREE.Group;
+  minigunFlashLeft: THREE.Mesh;
+  minigunFlashRight: THREE.Mesh;
+  roofY: number;
+}
+
+export interface RenderInputTelemetry {
+  throttle: number;
+  brake: number;
+  handbrake: boolean;
+}
+
+export class GameRenderer3D {
+  public readonly renderer: THREE.WebGLRenderer;
+  public readonly isSoftwareGl: boolean;
+  public assetsReady = false;
+  public loadError: string | null = null;
+
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly mats: GameMaterialLibrary;
+  private world3d: World3DRig;
+  private worldExtraAssets: WorldExtraAssets | null = null;
+  private readonly cockpit: CockpitRig;
+
+  // Real GLB Actor Roots
+  private readonly carRoot = new THREE.Group();
+  private readonly carBodyGroup = new THREE.Group();
+  private readonly carContactShadow: THREE.Mesh;
+  private r32Asset: LoadedR32Asset | null = null;
+  private driverAsset: LoadedDriverAsset | null = null;
+  private weaponsRig: MountedWeaponsRig | null = null;
+  private minePool: LoadedLandmineAsset[] = [];
+
+  private readonly gzRoot = new THREE.Group();
+  private readonly gzPivot = new THREE.Group();
+  private readonly gzContactShadow: THREE.Mesh;
+  private readonly gzMouthOrb: THREE.Mesh;
+  private readonly gzMouthLight: THREE.PointLight;
+  private gzAsset: LoadedGodzillaAsset | null = null;
+  private gzMixer: THREE.AnimationMixer | null = null;
+  private gzAction: THREE.AnimationAction | null = null;
+  private gzAnimTime = 4.5;
+  private gzCollapseT = 0;
+
+  // Lighting rig
+  private readonly moonKey: THREE.DirectionalLight;
+  private readonly hemiLight: THREE.HemisphereLight;
+  private readonly lightningLight: THREE.DirectionalLight;
+  private readonly impactLight: THREE.PointLight;
+
+  // Atomic breath 3D beam meshes
+  private readonly breathGroup: THREE.Group;
+  private readonly breathCore: THREE.Mesh;
+  private readonly breathGlow: THREE.Mesh;
+  private readonly breathTelegraph: THREE.Mesh;
+  private readonly breathImpactOrb: THREE.Mesh;
+
+  // Lightning bolt mesh
+  private readonly lightningLine: THREE.Line;
+
+  // Heavy rain around camera
+  private readonly rainLines: THREE.LineSegments;
+  private readonly rainPos: Float32Array;
+  private readonly rainSeeds: Float32Array;
+
+  // Instanced VFX pools
+  private readonly particleInst: THREE.InstancedMesh;
+  private readonly projectileInst: THREE.InstancedMesh;
+  private readonly oilInst: THREE.InstancedMesh;
+  private readonly skidInst: THREE.InstancedMesh;
+  private readonly shockwavePool: Array<THREE.Mesh>;
+
+  // Camera damping state
+  private camPos = new THREE.Vector3(95, 10, 202);
+  private camLook = new THREE.Vector3(120, 4, 202);
+  private camInitialized = false;
+  private prevWorldRef: unknown = null;
+  private lastCarX = 0;
+  private lastCarY = 0;
+  private wheelSpinAngle = 0;
+  private disposed = false;
+
+  constructor(
+    container: HTMLElement,
+    onLoadProgress?: (pct: number, label: string, done: boolean, error?: string | null) => void
+  ) {
+    this.isSoftwareGl = (() => {
+      try {
+        const probe = document.createElement('canvas');
+        const gl = probe.getContext('webgl2');
+        if (!gl) return true;
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+        const gpu = String(gl.getParameter(param));
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return false;
+      }
+    })();
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x050b14);
+    this.scene.fog = new THREE.FogExp2(0x060d18, 0.00175);
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.28;
+    pmrem.dispose();
+
+    this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.12, 2400);
+    this.cockpit = buildCockpitRig();
+    this.camera.add(this.cockpit.root);
+    this.scene.add(this.camera);
+
+    // Moody Stormy Midnight Lighting Rig (+ cool rim light so Godzilla's face & scales read crisply!)
+    this.hemiLight = new THREE.HemisphereLight(0x5288c4, 0x0e1826, 0.56);
+    this.scene.add(this.hemiLight);
+
+    this.moonKey = new THREE.DirectionalLight(0xb8d6f7, 0.92);
+    this.moonKey.position.set(120, 140, -90);
+    this.moonKey.castShadow = !this.isSoftwareGl;
+    this.moonKey.shadow.mapSize.set(1024, 1024);
+    this.moonKey.shadow.camera.near = 10;
+    this.moonKey.shadow.camera.far = 420;
+    const d = 110;
+    this.moonKey.shadow.camera.left = -d;
+    this.moonKey.shadow.camera.right = d;
+    this.moonKey.shadow.camera.top = d;
+    this.moonKey.shadow.camera.bottom = -d;
+    this.moonKey.shadow.bias = -0.0005;
+    this.moonKey.shadow.normalBias = 0.025;
+    this.scene.add(this.moonKey, this.moonKey.target);
+
+    const stormRimLight = new THREE.DirectionalLight(0x38bdf8, 0.42);
+    stormRimLight.position.set(-110, 65, 130);
+    this.scene.add(stormRimLight);
+
+    this.lightningLight = new THREE.DirectionalLight(0xcce8ff, 0);
+    this.lightningLight.position.set(-80, 180, -120);
+    this.scene.add(this.lightningLight);
+
+    this.impactLight = new THREE.PointLight(0x38bdf8, 0, 125, 1.4);
+    this.scene.add(this.impactLight);
+
+    this.mats = createMaterialLibrary(this.renderer);
+    this.world3d = buildWorld3D(
+      { zones: [], buildings: [], ramps: [], aircraft: [], props: [], lights: [], repairBay: { x: 0, y: 0, w: 0, h: 0 } },
+      this.mats
+    );
+
+    // Empty actor containers populated strictly by user's real GLB assets
+    this.carContactShadow = new THREE.Mesh(new THREE.PlaneGeometry(6.0, 2.9), this.mats.contactShadow);
+    this.carContactShadow.rotation.x = -Math.PI / 2;
+    this.carContactShadow.position.y = 0.04;
+    this.carRoot.add(this.carContactShadow, this.carBodyGroup);
+    this.carRoot.visible = false;
+    this.scene.add(this.carRoot);
+
+    this.gzContactShadow = new THREE.Mesh(new THREE.PlaneGeometry(42, 42), this.mats.contactShadow);
+    this.gzContactShadow.rotation.x = -Math.PI / 2;
+    this.gzContactShadow.position.y = 0.08;
+    this.gzRoot.add(this.gzContactShadow, this.gzPivot);
+    this.gzMouthOrb = new THREE.Mesh(
+      new THREE.SphereGeometry(1.45, 14, 14),
+      new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.92 })
+    );
+    this.gzMouthOrb.visible = false;
+    this.gzMouthLight = new THREE.PointLight(0x38bdf8, 0, 150, 1.3);
+    this.scene.add(this.gzMouthOrb, this.gzMouthLight);
+    this.gzRoot.visible = false;
+    this.scene.add(this.gzRoot);
+
+    // Tighter, fiercer 3D Atomic Breath beam!
+    this.breathGroup = new THREE.Group();
+    const coreGeo = new THREE.CylinderGeometry(0.6, 0.9, 1, 12, 1, true);
+    coreGeo.rotateX(Math.PI / 2);
+    coreGeo.translate(0, 0, 0.5);
+    this.breathCore = new THREE.Mesh(
+      coreGeo,
+      new THREE.MeshBasicMaterial({ color: 0xf0f9ff, transparent: true, opacity: 0.96, side: THREE.DoubleSide })
+    );
+    const glowGeo = new THREE.CylinderGeometry(1.65, 2.3, 1, 12, 1, true);
+    glowGeo.rotateX(Math.PI / 2);
+    glowGeo.translate(0, 0, 0.5);
+    this.breathGlow = new THREE.Mesh(
+      glowGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0x0ea5e9,
+        transparent: true,
+        opacity: 0.52,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    const teleGeo = new THREE.CylinderGeometry(0.22, 0.22, 1, 8, 1, true);
+    teleGeo.rotateX(Math.PI / 2);
+    teleGeo.translate(0, 0, 0.5);
+    this.breathTelegraph = new THREE.Mesh(
+      teleGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0x7dd3fc,
+        transparent: true,
+        opacity: 0.38,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.breathImpactOrb = new THREE.Mesh(
+      new THREE.SphereGeometry(3.8, 14, 14),
+      new THREE.MeshBasicMaterial({
+        color: 0x7dd3fc,
+        transparent: true,
+        opacity: 0.82,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.breathGroup.add(this.breathCore, this.breathGlow, this.breathTelegraph, this.breathImpactOrb);
+    this.breathGroup.visible = false;
+    this.scene.add(this.breathGroup);
+
+    // 3D Sky Lightning Bolt
+    const boltGeo = new THREE.BufferGeometry();
+    boltGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(12 * 3), 3));
+    this.lightningLine = new THREE.Line(
+      boltGeo,
+      new THREE.LineBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.9 })
+    );
+    this.lightningLine.visible = false;
+    this.scene.add(this.lightningLine);
+
+    // Heavy 3D Rain
+    this.rainPos = new Float32Array(MAX_RAIN * 2 * 3);
+    this.rainSeeds = new Float32Array(MAX_RAIN * 3);
+    for (let i = 0; i < MAX_RAIN; i++) {
+      this.rainSeeds[i * 3] = (Math.random() - 0.5) * 140;
+      this.rainSeeds[i * 3 + 1] = Math.random() * 65;
+      this.rainSeeds[i * 3 + 2] = (Math.random() - 0.5) * 140;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(this.rainPos, 3));
+    this.rainLines = new THREE.LineSegments(
+      rainGeo,
+      new THREE.LineBasicMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.28 })
+    );
+    this.rainLines.frustumCulled = false;
+    this.scene.add(this.rainLines);
+
+    // Instanced VFX Pools (landmines now use REAL landmine.glb pool!)
+    this.particleInst = new THREE.InstancedMesh(
+      new THREE.IcosahedronGeometry(0.55, 0),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 }),
+      MAX_PARTICLES
+    );
+    this.particleInst.frustumCulled = false;
+    this.particleInst.count = 0;
+    this.scene.add(this.particleInst);
+
+    this.projectileInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1.1, 0.32, 0.32),
+      new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      MAX_PROJECTILES
+    );
+    this.projectileInst.frustumCulled = false;
+    this.projectileInst.count = 0;
+    this.scene.add(this.projectileInst);
+
+    this.oilInst = new THREE.InstancedMesh(
+      new THREE.CircleGeometry(1, 12).rotateX(-Math.PI / 2),
+      this.mats.oilMaterial,
+      MAX_OIL
+    );
+    this.oilInst.frustumCulled = false;
+    this.oilInst.count = 0;
+    this.scene.add(this.oilInst);
+
+    this.skidInst = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(1, 0.48).rotateX(-Math.PI / 2),
+      this.mats.skidMaterial,
+      MAX_SKIDS
+    );
+    this.skidInst.frustumCulled = false;
+    this.skidInst.count = 0;
+    this.scene.add(this.skidInst);
+
+    this.shockwavePool = [];
+    const ringGeo = new THREE.RingGeometry(0.84, 1.0, 28).rotateX(-Math.PI / 2);
+    for (let i = 0; i < MAX_SHOCKWAVES; i++) {
+      const m = new THREE.Mesh(
+        ringGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.8,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      );
+      m.visible = false;
+      this.scene.add(m);
+      this.shockwavePool.push(m);
+    }
+
+    // Load all 5 real optimized GLB assets!
+    loadGameAssets(this.renderer, (pct, label) => {
+      if (!this.disposed) onLoadProgress?.(pct, label, false, null);
+    })
+      .then((bundle) => {
+        if (this.disposed) return;
+
+        // 1. Black Nissan Skyline GT-R R32 with accurately split wheels!
+        const r32 = instantiateR32(bundle.r32Template, this.isSoftwareGl);
+        this.r32Asset = r32;
+        this.carBodyGroup.add(r32.scene);
+
+        // Headlight beams mounted cleanly at the R32 front fascia
+        const hlL = new THREE.SpotLight(0xfff4d6, 95, 115, Math.PI / 5, 0.55, 1.3);
+        hlL.position.set(2.26, 0.66, -0.68);
+        hlL.target.position.set(34, -0.4, -0.8);
+        const hlR = new THREE.SpotLight(0xfff4d6, 95, 115, Math.PI / 5, 0.55, 1.3);
+        hlR.position.set(2.26, 0.66, 0.68);
+        hlR.target.position.set(34, -0.4, 0.8);
+        this.carBodyGroup.add(hlL, hlL.target, hlR, hlR.target);
+
+        // 2. Real Race Driver GLB aligned cleanly on the R32 RHD seat!
+        const driver = instantiateDriver(bundle.driverTemplate);
+        this.driverAsset = driver;
+        this.carBodyGroup.add(driver.scene);
+
+        // 3. Flush-mounted 6-weapon system featuring REAL downloaded minigun GLBs & roof combat machine gun GLB!
+        const mgLeftModel = instantiateMinigun(bundle.minigunTemplate);
+        const mgRightModel = instantiateMinigun(bundle.minigunTemplate);
+        const roofGun = instantiateRoofMachineGun(bundle.roofGunTemplate);
+        this.weaponsRig = this.buildMountedWeapons(mgLeftModel.scene, mgRightModel.scene, roofGun, r32.dims.roofY);
+        this.carRoot.visible = true;
+
+        // 4. Primary Godzilla GLB (131 bones + embedded 9.96s animation + exact grounding!)
+        const gz = instantiateGodzilla(bundle.godzillaTemplate, bundle.godzillaClips);
+        this.gzAsset = gz;
+        this.gzPivot.add(gz.scene);
+        this.gzRoot.visible = true;
+
+        if (gz.clips.length > 0) {
+          this.gzMixer = new THREE.AnimationMixer(gz.scene);
+          const action = this.gzMixer.clipAction(gz.clips[0]);
+          action.play();
+          this.gzAction = action;
+        }
+
+        // 5. Real Landmine GLB pool (30 lightweight 380-tri mines!)
+        this.minePool = [];
+        for (let i = 0; i < MAX_MINES; i++) {
+          const lm = instantiateLandmine(bundle.landmineTemplate);
+          lm.scene.visible = false;
+          this.scene.add(lm.scene);
+          this.minePool.push(lm);
+        }
+
+        this.worldExtraAssets = {
+          intlAirportTemplate: bundle.intlAirportTemplate,
+          beaverAirportTemplate: bundle.beaverAirportTemplate,
+          cessnaTemplate: bundle.cessnaTemplate,
+        };
+        this.prevWorldRef = null;
+
+        this.assetsReady = true;
+        onLoadProgress?.(100, 'READY', true, null);
+      })
+      .catch((err) => {
+        if (this.disposed) return;
+        this.loadError = err instanceof Error ? err.message : 'Failed to load 3D models';
+        onLoadProgress?.(0, 'LOAD ERROR', false, this.loadError);
+      });
+  }
+
+  /**
+   * Sleek, low-profile weapon mounts that hug the real R32 body contours tightly
+   * (zero giant floating blue boxes!).
+   */
+  private buildMountedWeapons(
+    mgLeftScene: THREE.Group,
+    mgRightScene: THREE.Group,
+    roofGun: LoadedRoofGunAsset,
+    roofY: number
+  ): MountedWeaponsRig {
+    const gunmetal = new THREE.MeshStandardMaterial({ color: 0x1e242e, roughness: 0.36, metalness: 0.85 });
+    const steel = new THREE.MeshStandardMaterial({ color: 0x333c4a, roughness: 0.32, metalness: 0.9 });
+    const redTip = new THREE.MeshStandardMaterial({ color: 0xb91c1c, emissive: 0x7f1d1d, emissiveIntensity: 0.4, roughness: 0.4 });
+
+    // 1. REAL Downloaded Car Combat Machine Gun GLB seated flush on center roof!
+    const heavyGunGroup = new THREE.Group();
+    heavyGunGroup.position.set(-0.22, roofY - 0.02, 0);
+    const turretBase = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 0.06, 12), gunmetal);
+    turretBase.position.y = 0.02;
+    const heavyGunModel = roofGun.scene;
+    heavyGunModel.position.y = 0.04;
+    const heavyGunFlash = new THREE.Mesh(
+      new THREE.ConeGeometry(0.16, 0.54, 8),
+      new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.92 })
+    );
+    heavyGunFlash.rotation.z = -Math.PI / 2;
+    heavyGunFlash.position.set(roofGun.barrelOffsetX + 0.22, roofGun.muzzleY + 0.04, 0);
+    heavyGunFlash.visible = false;
+    heavyGunGroup.add(turretBase, heavyGunModel, heavyGunFlash);
+    this.carBodyGroup.add(heavyGunGroup);
+
+    // 2. Dual Side Rocket / Grenade Launchers — sleek compact pods hugged tight to rear quarter panels!
+    const makeLauncher = (zSign: number) => {
+      const g = new THREE.Group();
+      g.position.set(-0.56, 0.84, zSign * 0.96);
+      const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 0.14), gunmetal);
+      bracket.position.set(0, -0.02, -zSign * 0.08);
+      const tube1 = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.58, 10), steel);
+      tube1.rotation.z = Math.PI / 2;
+      tube1.position.set(0, 0.04, 0);
+      const tube2 = tube1.clone();
+      tube2.position.y = -0.05;
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.11), redTip);
+      cap.position.x = 0.28;
+      g.add(bracket, tube1, tube2, cap);
+      return g;
+    };
+    const launcherLeft = makeLauncher(-1);
+    const launcherRight = makeLauncher(1);
+    this.carBodyGroup.add(launcherLeft, launcherRight);
+
+    // 3. Rear Landmine Deploy Hatch — tucked beneath rear bumper
+    const mineHatchGroup = new THREE.Group();
+    mineHatchGroup.position.set(-2.14, 0.28, 0);
+    const hatch = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.44), gunmetal);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.08, 0.36), this.mats.propOrange);
+    stripe.position.x = -0.1;
+    mineHatchGroup.add(hatch, stripe);
+    this.carBodyGroup.add(mineHatchGroup);
+
+    // 4. Roof 10-Missile Salvo Pod — sleek, slim rack flush on rear roof!
+    const missilePodGroup = new THREE.Group();
+    missilePodGroup.position.set(-0.76, roofY - 0.02, 0);
+    const podBox = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 0.62), gunmetal);
+    podBox.position.y = 0.07;
+    missilePodGroup.add(podBox);
+    for (let i = 0; i < 5; i++) {
+      const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.09, 8), redTip);
+      tip.rotation.z = -Math.PI / 2;
+      tip.position.set(0.24, 0.095, -0.22 + i * 0.11);
+      const tip2 = tip.clone();
+      tip2.position.y = 0.035;
+      missilePodGroup.add(tip, tip2);
+    }
+    missilePodGroup.rotation.z = 0.12;
+    this.carBodyGroup.add(missilePodGroup);
+
+    // 5. Rear Oil Spill Nozzle & Tank
+    const oilNozzleGroup = new THREE.Group();
+    oilNozzleGroup.position.set(-1.98, 0.28, 0.52);
+    const oilTank = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.32, 10), this.mats.propYellow);
+    oilTank.rotation.z = Math.PI / 2;
+    oilNozzleGroup.add(oilTank);
+    this.carBodyGroup.add(oilNozzleGroup);
+
+    // 6. REAL Downloaded Gatling Minigun GLBs mounted tight along BOTH front fenders!
+    const buildSideMinigun = (zSign: number, model: THREE.Group) => {
+      const g = new THREE.Group();
+      g.position.set(0.76, 0.72, zSign * 0.96);
+      const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.09, 0.18), gunmetal);
+      bracket.position.set(-0.08, -0.04, -zSign * 0.12);
+      const flash = new THREE.Mesh(
+        new THREE.ConeGeometry(0.14, 0.48, 7),
+        new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.9 })
+      );
+      flash.rotation.z = -Math.PI / 2;
+      flash.position.set(0.76, 0.02, 0);
+      flash.visible = false;
+      g.add(bracket, model, flash);
+      return { g, flash };
+    };
+    const mgL = buildSideMinigun(-1, mgLeftScene);
+    const mgR = buildSideMinigun(1, mgRightScene);
+    this.carBodyGroup.add(mgL.g, mgR.g);
+
+    return {
+      heavyGunGroup,
+      heavyGunModel,
+      heavyGunFlash,
+      launcherLeft,
+      launcherRight,
+      missilePodGroup,
+      mineHatchGroup,
+      oilNozzleGroup,
+      minigunLeftGroup: mgL.g,
+      minigunRightGroup: mgR.g,
+      minigunFlashLeft: mgL.flash,
+      minigunFlashRight: mgR.flash,
+      roofY,
+    };
+  }
+
+  public resize(width: number, height: number): void {
+    this.camera.aspect = width / Math.max(1, height);
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height);
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+  }
+
+  private ensureWorldBuilt(engine: GodzillaGameEngine): void {
+    if (this.prevWorldRef === engine.world) return;
+    this.prevWorldRef = engine.world;
+    if (this.world3d.root.parent) this.scene.remove(this.world3d.root);
+    const rebuilt = buildWorld3D(engine.world, this.mats, this.worldExtraAssets);
+    this.world3d = rebuilt;
+    this.scene.add(rebuilt.root);
+    if (!this.isSoftwareGl) this.renderer.compile(this.scene, this.camera);
+  }
+
+  private animateDriverBones(engine: GodzillaGameEngine, inp: RenderInputTelemetry): void {
+    const drv = this.driverAsset;
+    if (!drv) return;
+    const car = engine.car;
+    const b = drv.bones;
+
+    // Apply subtle quaternion DELTAS relative to the clean seated restPose (never overwrite Euler!)
+    const applyDelta = (bone: THREE.Object3D | null, ax: number, ay: number, az: number, angle: number) => {
+      if (!bone) return;
+      const rest = drv.restPose.get(bone);
+      if (!rest) return;
+      _axis.set(ax, ay, az).normalize();
+      _deltaQ.setFromAxisAngle(_axis, angle);
+      bone.quaternion.copy(rest).multiply(_deltaQ);
+    };
+
+    const steer = THREE.MathUtils.clamp(car.steerAngle, -1, 1);
+    const leanPitch = THREE.MathUtils.clamp((inp.brake - inp.throttle) * 0.08 - car.bodyPitch * 0.16, -0.14, 0.14);
+    const leanRoll = THREE.MathUtils.clamp(car.bodyRoll * 0.22 + steer * 0.05, -0.14, 0.14);
+
+    applyDelta(b.spine, 1, 0, 0, leanPitch);
+    applyDelta(b.spine2, 0, 0, 1, leanRoll);
+    applyDelta(b.neck, 0, 1, 0, -steer * 0.18);
+    applyDelta(b.leftArm, 1, 0, 0, steer * 0.14);
+    applyDelta(b.rightArm, 1, 0, 0, -steer * 0.14);
+
+    // Hide driver cleanly in FIRST_PERSON so cockpit camera never clips inside the model
+    drv.scene.visible = engine.cameraMode !== 'FIRST_PERSON';
+  }
+
+  /**
+   * Drives Godzilla's embedded 9.96s animation AND keeps his planted feet strictly
+   * flush at y = 0 while alive, and his entire fallen body ON TOP of the tarmac when defeated!
+   */
+  private updateGodzillaAnimation(engine: GodzillaGameEngine, dt: number, t: number): void {
+    const gz = engine.godzilla;
+    const asset = this.gzAsset;
+    if (!asset) return;
+
+    const isDefeated = gz.action === 'DEFEATED';
+    const isMoving = gz.action === 'ROAM' || gz.action === 'CHASE' || gz.action === 'INVESTIGATE';
+
+    if (this.gzMixer && this.gzAction) {
+      if (isDefeated) {
+        this.gzMixer.timeScale = 0;
+      } else if (gz.action === 'CHARGE_BREATH') {
+        this.gzAnimTime = THREE.MathUtils.lerp(this.gzAnimTime, 0.9 + gz.breathChargeProgress * 1.6, Math.min(1, dt * 6));
+        this.gzAction.time = this.gzAnimTime;
+        this.gzMixer.timeScale = 0;
+        this.gzMixer.update(0.0001);
+      } else if (gz.action === 'LOCK_BREATH') {
+        this.gzAnimTime = THREE.MathUtils.lerp(this.gzAnimTime, 2.55, Math.min(1, dt * 8));
+        this.gzAction.time = this.gzAnimTime;
+        this.gzMixer.timeScale = 0;
+        this.gzMixer.update(0.0001);
+      } else if (gz.action === 'FIRE_BREATH') {
+        this.gzAnimTime = 2.95 + Math.sin(t * 9.5) * 0.35;
+        this.gzAction.time = this.gzAnimTime;
+        this.gzMixer.timeScale = 0;
+        this.gzMixer.update(0.0001);
+      } else if (gz.action === 'ROAR') {
+        this.gzAnimTime = 2.0 + ((t * 1.1) % 1.5);
+        this.gzAction.time = this.gzAnimTime;
+        this.gzMixer.timeScale = 0;
+        this.gzMixer.update(0.0001);
+      } else if (gz.action === 'TAIL_SWEEP') {
+        this.gzAnimTime = 5.6 + ((gz.tailSwing * 0.5 + 0.5) % 1) * 2.0;
+        this.gzAction.time = this.gzAnimTime;
+        this.gzMixer.timeScale = 0;
+        this.gzMixer.update(0.0001);
+      } else {
+        const speed = isMoving ? 1.1 : 0.45;
+        this.gzAnimTime += dt * speed;
+        if (this.gzAnimTime < 4.2 || this.gzAnimTime > 9.6) this.gzAnimTime = 4.2;
+        this.gzAction.time = this.gzAnimTime;
+        this.gzMixer.timeScale = 0;
+        this.gzMixer.update(0.0001);
+      }
+    }
+
+    if (isDefeated) {
+      this.gzCollapseT = Math.min(1, this.gzCollapseT + dt * 0.85);
+      // Smooth ease-out sideways/forward fall ON TOP of the tarmac!
+      const ease = 1 - Math.pow(1 - this.gzCollapseT, 2.6);
+      this.gzPivot.rotation.z = 0;
+      this.gzPivot.rotation.x = ease * (Math.PI * 0.48); // fall onto his side!
+      this.gzPivot.position.y = 0;
+      this.gzRoot.updateMatrixWorld(true);
+
+      // Compute LIVE lowest bone Y after tilting and lift pivot so NOTHING goes underground!
+      let minY = Infinity;
+      for (const bone of asset.collapseSamples) {
+        bone.getWorldPosition(_samplePos);
+        if (_samplePos.y < minY) minY = _samplePos.y;
+      }
+      if (Number.isFinite(minY)) {
+        const bodyPadding = 3.2; // keeps chest/thigh skin resting cleanly on asphalt!
+        this.gzPivot.position.y = Math.max(0, -minY + bodyPadding);
+      }
+    } else {
+      this.gzCollapseT = 0;
+      this.gzPivot.rotation.x = THREE.MathUtils.lerp(this.gzPivot.rotation.x, 0, Math.min(1, dt * 6));
+      if (gz.action === 'SLIPPING') {
+        const fall = Math.sin(gz.slipProgress * Math.PI);
+        this.gzPivot.rotation.z = -fall * 0.65;
+      } else {
+        this.gzPivot.rotation.z = THREE.MathUtils.lerp(
+          this.gzPivot.rotation.z,
+          -gz.breathLeanForward * 0.12,
+          Math.min(1, dt * 6)
+        );
+      }
+      this.gzPivot.position.y = 0;
+      this.gzRoot.updateMatrixWorld(true);
+
+      // Live foot-to-tarmac grounding: lowest foot/toe bone always sits firmly on y = 0!
+      let minFootY = Infinity;
+      for (const foot of asset.groundSamples) {
+        foot.getWorldPosition(_samplePos);
+        if (_samplePos.y < minFootY) minFootY = _samplePos.y;
+      }
+      if (Number.isFinite(minFootY)) {
+        const soleOffset = 1.6; // flesh thickness beneath ankle/toe joint!
+        const lift = Math.max(-2.5, Math.min(2.5, -minFootY + soleOffset));
+        const bob = isMoving ? Math.abs(Math.sin(gz.walkCycle)) * 0.55 : 0;
+        this.gzPivot.position.y = lift + bob;
+      }
+    }
+
+    // Dim/Glow Godzilla's real emissiveTexture dorsal plates!
+    const glow = gz.dorsalGlow;
+    const isCharged = gz.breathActive || gz.action === 'LOCK_BREATH' || gz.action === 'FIRE_BREATH';
+    for (const mat of asset.materials) {
+      if (gz.hitFlash > 0.1) {
+        mat.emissive.setHex(0x99f6e4);
+        mat.emissiveIntensity = 1.5;
+      } else if (isCharged) {
+        mat.emissive.setHex(0x38bdf8);
+        mat.emissiveIntensity = 1.4 + glow * 4.2 + Math.sin(t * 28) * 0.45;
+      } else {
+        mat.emissive.setHex(0x0ea5e9);
+        mat.emissiveIntensity = 0.25 + glow * 2.0;
+      }
+    }
+  }
+
+  public render(engine: GodzillaGameEngine, dt: number, inp: RenderInputTelemetry): void {
+    this.ensureWorldBuilt(engine);
+    const s = WORLD_SCALE;
+    const t = engine.weather.time;
+    const car = engine.car;
+    const gz = engine.godzilla;
+
+    this.world3d.update(engine.world, t);
+
+    // Sync Black Nissan Skyline GT-R R32 + Driver + 6 Flush Weapons
+    const cx = car.x * s;
+    const cy = car.z * s;
+    const cz = car.y * s;
+    this.carRoot.position.set(cx, cy, cz);
+    this.carRoot.rotation.y = -car.angle;
+
+    const rollX = THREE.MathUtils.clamp(car.bodyRoll * 0.42, -0.22, 0.22);
+    const pitchZ = THREE.MathUtils.clamp(car.bodyPitch * 0.52, -0.48, 0.52);
+    this.carBodyGroup.rotation.x = rollX;
+    this.carBodyGroup.rotation.z = pitchZ;
+    // Lift chassis pivot by the vertical drop of the lowest tilted bumper/wheel corner so nothing sinks into tarmac
+    const bumperDrop = Math.sin(Math.abs(pitchZ)) * 2.15 + Math.sin(Math.abs(rollX)) * 0.9;
+    this.carBodyGroup.position.y = Math.max(0, bumperDrop);
+    this.carContactShadow.position.y = Math.max(-cy + 0.05, 0.04);
+    const altScale = 1 + Math.min(1.6, car.z / 160);
+    this.carContactShadow.scale.set(altScale, altScale, 1);
+
+    if (this.r32Asset) {
+      const moved = Math.hypot(car.x - this.lastCarX, car.y - this.lastCarY);
+      this.lastCarX = car.x;
+      this.lastCarY = car.y;
+      this.wheelSpinAngle += moved * s * (car.signedSpeed >= 0 ? -2.3 : 2.3);
+      for (const w of this.r32Asset.wheels) w.rotation.z = this.wheelSpinAngle;
+      for (const fp of this.r32Asset.frontSteerPivots) fp.rotation.y = -car.steerAngle * 0.46;
+
+      if (this.r32Asset.bodyPaintMat) {
+        const shade =
+          car.hitFlash > 0.1 ? 0xffffff
+          : car.damageStage === 0 ? 0x0a0c12
+          : car.damageStage === 1 ? 0x121418
+          : car.damageStage === 2 ? 0x1e1815
+          : 0x261712;
+        this.r32Asset.bodyPaintMat.color.setHex(shade);
+        this.r32Asset.bodyPaintMat.roughness = 0.2 + car.damageStage * 0.18;
+      }
+
+      const braking = inp.brake > 0.1 || inp.handbrake || car.isDrifting;
+      for (const bm of this.r32Asset.brakeMats) bm.emissiveIntensity = braking ? 3.2 : 1.1;
+      const reversing = car.gear < 0;
+      for (const rm of this.r32Asset.reverseLightMats) rm.emissiveIntensity = reversing ? 3.0 : 0.22;
+    }
+
+    this.animateDriverBones(engine, inp);
+
+    // Flush-mounted weapon animations
+    if (this.weaponsRig) {
+      const wr = this.weaponsRig;
+      const angleToGz = Math.atan2(gz.y - car.y, gz.x - car.x) - car.angle;
+      const wg = engine.weapons.HEAVY_GUN;
+      wr.heavyGunGroup.position.y = wr.roofY - 0.02 + wg.deployAnim * 0.05;
+      wr.heavyGunGroup.rotation.y = -angleToGz;
+      wr.heavyGunModel.position.x = -wg.recoil * 0.12;
+      wr.heavyGunFlash.visible = wg.recoil > 0.45;
+
+      const wl = engine.weapons.LAUNCHER;
+      wr.launcherLeft.position.z = -0.96 - wl.deployAnim * 0.06;
+      wr.launcherRight.position.z = 0.96 + wl.deployAnim * 0.06;
+      wr.launcherLeft.position.x = -0.56 - wl.recoil * 0.1;
+      wr.launcherRight.position.x = -0.56 - wl.recoil * 0.1;
+
+      const wm = engine.weapons.MISSILE_BARRAGE;
+      wr.missilePodGroup.rotation.z = 0.12 + wm.deployAnim * 0.22;
+      wr.missilePodGroup.position.y = wr.roofY - 0.02 + wm.deployAnim * 0.06;
+
+      const wmg = engine.weapons.MINIGUN;
+      wr.minigunLeftGroup.position.z = -0.96 - wmg.deployAnim * 0.05;
+      wr.minigunRightGroup.position.z = 0.96 + wmg.deployAnim * 0.05;
+      wr.minigunLeftGroup.position.x = 0.76 - wmg.recoil * 0.06;
+      wr.minigunRightGroup.position.x = 0.76 - wmg.recoil * 0.06;
+      const mgShake = wmg.barrelSpeed > 8 ? Math.sin(t * 70) * 0.035 : 0;
+      wr.minigunLeftGroup.rotation.x = mgShake;
+      wr.minigunRightGroup.rotation.x = -mgShake;
+      const mgFlash = wmg.barrelSpeed > 8 && wmg.recoil > 0.25;
+      wr.minigunFlashLeft.visible = mgFlash;
+      wr.minigunFlashRight.visible = mgFlash;
+    }
+
+    // Sync Colossal Primary Godzilla GLB with exact ground/collapse physics
+    const gx = gz.x * s;
+    const gzz = gz.y * s;
+    this.gzRoot.position.set(gx, 0, gzz);
+    this.gzRoot.rotation.y = -gz.angle;
+    this.updateGodzillaAnimation(engine, dt, t);
+
+    // Atomic Breath anchored directly to Godzilla's real jaw bone!
+    this.gzRoot.updateMatrixWorld(true);
+    if (this.gzAsset?.bones.jaw) {
+      this.gzAsset.bones.jaw.getWorldPosition(_jawPos);
+      _mouthForward.set(Math.cos(gz.angle), 0, Math.sin(gz.angle)).multiplyScalar(2.4);
+      _jawPos.add(_mouthForward);
+      _jawPos.y += 1.0;
+    } else if (this.gzAsset?.bones.head) {
+      this.gzAsset.bones.head.getWorldPosition(_jawPos);
+      _mouthForward.set(Math.cos(gz.angle), 0, Math.sin(gz.angle)).multiplyScalar(3.2);
+      _jawPos.add(_mouthForward);
+    } else {
+      _jawPos.set(gx + Math.cos(gz.angle) * 9, 28, gzz + Math.sin(gz.angle) * 9);
+    }
+
+    const showOrb = gz.action === 'CHARGE_BREATH' || gz.action === 'LOCK_BREATH' || gz.action === 'FIRE_BREATH';
+    this.gzMouthOrb.visible = showOrb && this.assetsReady;
+    this.gzMouthOrb.position.copy(_jawPos);
+    this.gzMouthLight.position.copy(_jawPos);
+    if (showOrb) {
+      const orbScale =
+        gz.action === 'FIRE_BREATH' ? 1.2 + Math.sin(t * 45) * 0.16
+        : gz.action === 'LOCK_BREATH' ? 0.95 + Math.sin(t * 32) * 0.12
+        : 0.25 + gz.breathChargeProgress * 0.72;
+      this.gzMouthOrb.scale.setScalar(orbScale);
+      this.gzMouthLight.intensity = gz.action === 'FIRE_BREATH' ? 110 : 35 + gz.breathChargeProgress * 60;
+    } else {
+      this.gzMouthLight.intensity = 0;
+    }
+
+    const showTelegraph = gz.action === 'LOCK_BREATH' && this.assetsReady;
+    const showBeam = gz.action === 'FIRE_BREATH' && gz.breathLength > 8 && this.assetsReady;
+    this.breathGroup.visible = showTelegraph || showBeam;
+
+    if (showTelegraph || showBeam) {
+      const endX = showBeam ? gz.breathImpactX * s : (gz.x + Math.cos(gz.breathAngle) * gz.breathMaxLength) * s;
+      const endZ = showBeam ? gz.breathImpactY * s : (gz.y + Math.sin(gz.breathAngle) * gz.breathMaxLength) * s;
+      const endY = showBeam ? Math.max(0.5, gz.breathImpactZ * s) : 1.5;
+      _vA.set(endX, endY, endZ);
+      _vB.subVectors(_vA, _jawPos);
+      const len = Math.max(1, _vB.length());
+      this.breathGroup.position.copy(_jawPos);
+      this.breathGroup.lookAt(_vA);
+
+      this.breathTelegraph.visible = showTelegraph;
+      this.breathTelegraph.scale.set(1, 1, len);
+      this.breathCore.visible = showBeam;
+      this.breathGlow.visible = showBeam;
+      this.breathImpactOrb.visible = showBeam;
+
+      if (showBeam) {
+        const flicker = 0.88 + Math.sin(t * 58) * 0.12;
+        this.breathCore.scale.set(flicker, flicker, len);
+        this.breathGlow.scale.set(flicker * 1.12, flicker * 1.12, len);
+        this.breathImpactOrb.position.set(0, 0, len);
+        this.breathImpactOrb.scale.setScalar(0.95 + Math.sin(t * 42) * 0.2);
+        this.impactLight.position.set(endX, endY + 3, endZ);
+        this.impactLight.intensity = 120;
+      } else {
+        this.impactLight.intensity = 0;
+      }
+    } else {
+      this.impactLight.intensity = 0;
+    }
+
+    // Subtle stormy midnight lightning (never washes the sky out to daytime blue!)
+    const lf = engine.weather.lightningFlash;
+    this.lightningLight.intensity = lf * 2.1;
+    this.scene.background = _color.setHex(lf > 0.25 ? 0x16263b : 0x050b14);
+    (this.scene.fog as THREE.FogExp2).color.setHex(lf > 0.25 ? 0x122236 : 0x060d18);
+
+    if (engine.weather.lightningBolt && lf > 0.08) {
+      this.lightningLine.visible = true;
+      const arr = this.lightningLine.geometry.attributes.position.array as Float32Array;
+      const bx = cx + 80;
+      const bz = cz - 180;
+      for (let i = 0; i < 12; i++) {
+        arr[i * 3] = bx + (Math.random() - 0.5) * 14;
+        arr[i * 3 + 1] = 160 - i * 14;
+        arr[i * 3 + 2] = bz + (Math.random() - 0.5) * 12;
+      }
+      this.lightningLine.geometry.attributes.position.needsUpdate = true;
+    } else {
+      this.lightningLine.visible = false;
+    }
+
+    this.moonKey.position.set(cx + 95, 130, cz - 80);
+    this.moonKey.target.position.set(cx, 0, cz);
+    this.moonKey.target.updateMatrixWorld();
+
+    this.updateCamera(engine, dt, cx, cy, cz, inp, lf, showOrb ? 1 : 0);
+
+    // Heavy 3D Rain around active camera
+    const rArr = this.rainPos;
+    const camX = this.camera.position.x;
+    const camY = this.camera.position.y;
+    const camZ = this.camera.position.z;
+    for (let i = 0; i < MAX_RAIN; i++) {
+      let ry = this.rainSeeds[i * 3 + 1] - dt * 68;
+      if (ry < -10) ry += 72;
+      this.rainSeeds[i * 3 + 1] = ry;
+      const rx = camX + this.rainSeeds[i * 3];
+      const rz = camZ + this.rainSeeds[i * 3 + 2];
+      const wy = Math.max(0, camY - 22) + ry;
+      rArr[i * 6] = rx;
+      rArr[i * 6 + 1] = wy;
+      rArr[i * 6 + 2] = rz;
+      rArr[i * 6 + 3] = rx - 0.45;
+      rArr[i * 6 + 4] = wy - 3.6;
+      rArr[i * 6 + 5] = rz;
+    }
+    this.rainLines.geometry.attributes.position.needsUpdate = true;
+
+    this.updatePools(engine, s, t);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private updateCamera(
+    engine: GodzillaGameEngine,
+    dt: number,
+    cx: number,
+    cy: number,
+    cz: number,
+    inp: RenderInputTelemetry,
+    lightningFlash: number,
+    atomicGlow: number
+  ): void {
+    const car = engine.car;
+    const mode = engine.cameraMode;
+    const cos = Math.cos(car.angle);
+    const sin = Math.sin(car.angle);
+    const shakeAmt = engine.screenShake * 0.08;
+    const sx = shakeAmt > 0 ? (Math.random() - 0.5) * shakeAmt : 0;
+    const sy = shakeAmt > 0 ? (Math.random() - 0.5) * shakeAmt : 0;
+
+    if (mode === 'FIRST_PERSON') {
+      this.cockpit.root.visible = true;
+      this.carBodyGroup.visible = false;
+      this.cockpit.update({
+        steerVisual: car.steerAngle,
+        wiperAngle: car.wiperAngle,
+        speedKmh: car.speedKmh,
+        rpm: car.rpm,
+        gear: car.gear,
+        throttle: inp.throttle,
+        brake: inp.brake,
+        handbrake: inp.handbrake,
+        isDrifting: car.isDrifting,
+        damageStage: car.damageStage,
+        atomicGlow: engine.godzilla.action === 'FIRE_BREATH' ? 1 : atomicGlow * engine.godzilla.breathChargeProgress,
+        lightningFlash,
+        time: engine.weather.time,
+      });
+
+      this.camera.position.set(cx + cos * 0.36 + sx, cy + 1.24 + sy, cz + sin * 0.36);
+      _vC.set(cx + cos * 42, cy + 1.12 + car.bodyPitch * 14, cz + sin * 42);
+      this.camera.lookAt(_vC);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 66 + (car.speedKmh / 240) * 8 + Math.min(6, car.z / 45), 6, dt);
+      this.camera.updateProjectionMatrix();
+      this.camInitialized = false;
+      return;
+    }
+
+    this.cockpit.root.visible = false;
+    this.carBodyGroup.visible = true;
+
+    if (mode === 'TOP_DOWN') {
+      const targetPos = _vA.set(cx - cos * 6, cy + 56 + (car.speedKmh / 240) * 14, cz - sin * 6);
+      const targetLook = _vB.set(cx + cos * 6, cy, cz + sin * 6);
+      if (!this.camInitialized) {
+        this.camPos.copy(targetPos);
+        this.camLook.copy(targetLook);
+        this.camInitialized = true;
+      }
+      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, targetPos.x, 7, dt);
+      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, targetPos.y, 7, dt);
+      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, targetPos.z, 7, dt);
+      this.camLook.x = THREE.MathUtils.damp(this.camLook.x, targetLook.x, 10, dt);
+      this.camLook.y = THREE.MathUtils.damp(this.camLook.y, targetLook.y, 10, dt);
+      this.camLook.z = THREE.MathUtils.damp(this.camLook.z, targetLook.z, 10, dt);
+      this.camera.position.set(this.camPos.x + sx, this.camPos.y + sy, this.camPos.z);
+      this.camera.lookAt(this.camLook);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 54, 5, dt);
+      this.camera.updateProjectionMatrix();
+      return;
+    }
+
+    const airFactor = Math.min(1, car.z / 160);
+    const followDist = 10.6 + (car.speedKmh / 240) * 2.8 + airFactor * 5.2;
+    const followHeight = 4.2 + airFactor * 3.4;
+    const targetPos = _vA.set(cx - cos * followDist, Math.max(1.8, cy + followHeight), cz - sin * followDist);
+    const targetLook = _vB.set(cx + cos * 11, cy + 1.8 - airFactor * 2.2, cz + sin * 11);
+
+    if (!this.camInitialized) {
+      this.camPos.copy(targetPos);
+      this.camLook.copy(targetLook);
+      this.camInitialized = true;
+    }
+    this.camPos.x = THREE.MathUtils.damp(this.camPos.x, targetPos.x, 7.5, dt);
+    this.camPos.y = THREE.MathUtils.damp(this.camPos.y, targetPos.y, 6.2, dt);
+    this.camPos.z = THREE.MathUtils.damp(this.camPos.z, targetPos.z, 7.5, dt);
+    this.camLook.x = THREE.MathUtils.damp(this.camLook.x, targetLook.x, 11, dt);
+    this.camLook.y = THREE.MathUtils.damp(this.camLook.y, targetLook.y, 11, dt);
+    this.camLook.z = THREE.MathUtils.damp(this.camLook.z, targetLook.z, 11, dt);
+
+    this.camera.position.set(this.camPos.x + sx, this.camPos.y + sy, this.camPos.z);
+    this.camera.lookAt(this.camLook);
+    this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 60 + (car.speedKmh / 240) * 11 + airFactor * 8, 5, dt);
+    this.camera.updateProjectionMatrix();
+  }
+
+  private updatePools(engine: GodzillaGameEngine, s: number, t: number): void {
+    const pCount = Math.min(MAX_PROJECTILES, engine.projectiles.length);
+    this.projectileInst.count = pCount;
+    for (let i = 0; i < pCount; i++) {
+      const p = engine.projectiles[i];
+      _dummy.position.set(p.x * s, Math.max(0.4, p.z * s), p.y * s);
+      _dummy.rotation.set(0, -p.angle, 0);
+      if (p.type === 'MISSILE' || p.type === 'ROCKET') {
+        _dummy.scale.set(2.2, 1.4, 1.4);
+        _color.setHex(p.type === 'MISSILE' ? 0x38bdf8 : 0xf97316);
+      } else if (p.type === 'GRENADE') {
+        _dummy.scale.set(1.1, 1.6, 1.6);
+        _color.setHex(0x84cc16);
+      } else {
+        _dummy.scale.set(1.4, 0.7, 0.7);
+        _color.setHex(p.type === 'MINIGUN' ? 0xfef08a : 0xfbbf24);
+      }
+      _dummy.updateMatrix();
+      this.projectileInst.setMatrixAt(i, _dummy.matrix);
+      this.projectileInst.setColorAt(i, _color);
+    }
+    this.projectileInst.instanceMatrix.needsUpdate = true;
+    if (this.projectileInst.instanceColor) this.projectileInst.instanceColor.needsUpdate = true;
+
+    // REAL downloaded landmine.glb models seated flush on the tarmac!
+    for (let i = 0; i < this.minePool.length; i++) {
+      const slot = this.minePool[i];
+      const m = engine.mines[i];
+      if (!m) {
+        slot.scene.visible = false;
+        continue;
+      }
+      slot.scene.visible = true;
+      slot.scene.position.set(m.x * s, Math.max(0, m.z * s), m.y * s);
+      if (slot.emissiveMat) {
+        const blink = m.armed && Math.sin(t * 14 + m.blinkPhase) > 0;
+        slot.emissiveMat.emissiveIntensity = blink ? 3.2 : 0.45;
+      }
+    }
+
+    const oCount = Math.min(MAX_OIL, engine.oilTrail.length);
+    this.oilInst.count = oCount;
+    for (let i = 0; i < oCount; i++) {
+      const o = engine.oilTrail[i];
+      _dummy.position.set(o.x * s, 0.14, o.y * s);
+      _dummy.rotation.set(0, 0, 0);
+      const r = o.radius * s * (0.4 + 0.6 * Math.min(1, o.life / 2));
+      _dummy.scale.set(r, 1, r);
+      _dummy.updateMatrix();
+      this.oilInst.setMatrixAt(i, _dummy.matrix);
+    }
+    this.oilInst.instanceMatrix.needsUpdate = true;
+
+    const skStart = Math.max(0, engine.skidMarks.length - MAX_SKIDS);
+    const skCount = engine.skidMarks.length - skStart;
+    this.skidInst.count = skCount;
+    for (let i = 0; i < skCount; i++) {
+      const sk = engine.skidMarks[skStart + i];
+      const mx = ((sk.x1 + sk.x2) / 2) * s;
+      const mz = ((sk.y1 + sk.y2) / 2) * s;
+      const len = Math.max(0.3, Math.hypot(sk.x2 - sk.x1, sk.y2 - sk.y1) * s);
+      const ang = Math.atan2(sk.y2 - sk.y1, sk.x2 - sk.x1);
+      _dummy.position.set(mx, 0.12, mz);
+      _dummy.rotation.set(0, -ang, 0);
+      _dummy.scale.set(len, 1, 1);
+      _dummy.updateMatrix();
+      this.skidInst.setMatrixAt(i, _dummy.matrix);
+    }
+    this.skidInst.instanceMatrix.needsUpdate = true;
+
+    const ptStart = Math.max(0, engine.particles.length - MAX_PARTICLES);
+    const ptCount = engine.particles.length - ptStart;
+    this.particleInst.count = ptCount;
+    for (let i = 0; i < ptCount; i++) {
+      const pt = engine.particles[ptStart + i];
+      _dummy.position.set(pt.x * s, Math.max(0.15, pt.z * s), pt.y * s);
+      _dummy.rotation.set(pt.life * 2, pt.life * 3, 0);
+      _dummy.scale.setScalar(Math.max(0.25, pt.size * s * 0.65));
+      _dummy.updateMatrix();
+      this.particleInst.setMatrixAt(i, _dummy.matrix);
+      _color.set(pt.color);
+      this.particleInst.setColorAt(i, _color);
+    }
+    this.particleInst.instanceMatrix.needsUpdate = true;
+    if (this.particleInst.instanceColor) this.particleInst.instanceColor.needsUpdate = true;
+
+    for (let i = 0; i < MAX_SHOCKWAVES; i++) {
+      const ring = this.shockwavePool[i];
+      const sw = engine.shockwaves[i];
+      if (!sw) {
+        ring.visible = false;
+        continue;
+      }
+      ring.visible = true;
+      ring.position.set(sw.x * s, 0.25, sw.y * s);
+      ring.scale.setScalar(Math.max(1, sw.radius * s));
+      const mat = ring.material as THREE.MeshBasicMaterial;
+      mat.color.set(sw.color);
+      mat.opacity = Math.max(0, sw.alpha);
+    }
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    if (this.gzMixer) this.gzMixer.stopAllAction();
+    this.cockpit.dispose();
+    this.mats.dispose();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentElement) {
+      this.renderer.domElement.parentElement.removeChild(this.renderer.domElement);
+    }
+  }
+}

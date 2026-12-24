@@ -1,0 +1,953 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+
+export interface LoadedR32Asset {
+  scene: THREE.Group;
+  bodyPaintMat: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial | null;
+  brakeMats: THREE.MeshStandardMaterial[];
+  headlightMats: THREE.MeshStandardMaterial[];
+  reverseLightMats: THREE.MeshStandardMaterial[];
+  wheels: THREE.Object3D[];
+  frontSteerPivots: THREE.Object3D[];
+  dims: {
+    length: number;
+    width: number;
+    roofY: number;
+    hoodY: number;
+  };
+}
+
+export interface LoadedMinigunAsset {
+  scene: THREE.Group;
+}
+
+export interface LoadedLandmineAsset {
+  scene: THREE.Group;
+  emissiveMat: THREE.MeshStandardMaterial | null;
+}
+
+export interface LoadedRoofGunAsset {
+  scene: THREE.Group;
+  barrelOffsetX: number;
+  muzzleY: number;
+}
+
+export interface LoadedGodzillaAsset {
+  scene: THREE.Group;
+  clips: THREE.AnimationClip[];
+  materials: THREE.MeshStandardMaterial[];
+  bones: {
+    head: THREE.Object3D | null;
+    jaw: THREE.Object3D | null;
+    neck: THREE.Object3D | null;
+    spine: THREE.Object3D | null;
+    tail: THREE.Object3D | null;
+    tailMid: THREE.Object3D | null;
+    leftFoot: THREE.Object3D | null;
+    leftToes: THREE.Object3D | null;
+    rightFoot: THREE.Object3D | null;
+    rightToes: THREE.Object3D | null;
+  };
+  groundSamples: THREE.Object3D[];
+  collapseSamples: THREE.Object3D[];
+}
+
+export interface LoadedDriverAsset {
+  scene: THREE.Group;
+  bones: {
+    hips: THREE.Object3D | null;
+    spine: THREE.Object3D | null;
+    spine1: THREE.Object3D | null;
+    spine2: THREE.Object3D | null;
+    neck: THREE.Object3D | null;
+    head: THREE.Object3D | null;
+    leftArm: THREE.Object3D | null;
+    leftForeArm: THREE.Object3D | null;
+    rightArm: THREE.Object3D | null;
+    rightForeArm: THREE.Object3D | null;
+    leftUpLeg: THREE.Object3D | null;
+    leftLeg: THREE.Object3D | null;
+    rightUpLeg: THREE.Object3D | null;
+    rightLeg: THREE.Object3D | null;
+  };
+  restPose: Map<THREE.Object3D, THREE.Quaternion>;
+}
+
+export interface GameAssetBundle {
+  r32Template: THREE.Group;
+  minigunTemplate: THREE.Group;
+  godzillaTemplate: THREE.Group;
+  godzillaClips: THREE.AnimationClip[];
+  driverTemplate: THREE.Group;
+  landmineTemplate: THREE.Group;
+  roofGunTemplate: THREE.Group;
+  intlAirportTemplate: THREE.Group;
+  beaverAirportTemplate: THREE.Group;
+  cessnaTemplate: THREE.Group;
+}
+
+const MODEL_PATHS = {
+  r32: '/models/nissan_skyline_r32_gt-r.glb',
+  minigun: '/models/minigun_gatling.glb',
+  godzilla: '/models/godzilla.glb',
+  driver: '/models/race_driver.glb',
+  landmine: '/models/landmine.glb',
+  roofGun: '/models/car_combat_machine_gun.glb',
+  intlAirport: '/models/airport_international.glb',
+  beaverAirport: '/models/beaver_county_airport.glb',
+  cessna: '/models/cesna_airplane.glb',
+} as const;
+
+let cachedBundlePromise: Promise<GameAssetBundle> | null = null;
+
+function setMaxAnisotropy(obj: THREE.Object3D, maxAniso: number): void {
+  obj.traverse((child) => {
+    if (!(child as THREE.Mesh).isMesh) return;
+    const mesh = child as THREE.Mesh;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const mat of mats) {
+      if (!mat) continue;
+      const m = mat as THREE.MeshStandardMaterial;
+      for (const tex of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap, m.emissiveMap, m.aoMap]) {
+        if (tex) tex.anisotropy = maxAniso;
+      }
+    }
+  });
+}
+
+/**
+ * Loads all 5 optimized local GLB assets once and caches the result.
+ */
+export function loadGameAssets(
+  renderer: THREE.WebGLRenderer,
+  onProgress?: (pct: number, label: string) => void
+): Promise<GameAssetBundle> {
+  if (cachedBundlePromise) {
+    onProgress?.(100, 'READY');
+    return cachedBundlePromise;
+  }
+
+  const loader = new GLTFLoader();
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const progressMap: Record<string, number> = {
+    r32: 0,
+    minigun: 0,
+    godzilla: 0,
+    driver: 0,
+    landmine: 0,
+    roofGun: 0,
+    intlAirport: 0,
+    beaverAirport: 0,
+    cessna: 0,
+  };
+  const weights: Record<string, number> = {
+    r32: 0.1,
+    minigun: 0.08,
+    godzilla: 0.22,
+    driver: 0.07,
+    landmine: 0.03,
+    roofGun: 0.03,
+    intlAirport: 0.32,
+    beaverAirport: 0.1,
+    cessna: 0.05,
+  };
+
+  const emit = (label: string) => {
+    let total = 0;
+    for (const k of Object.keys(weights)) total += progressMap[k] * weights[k];
+    onProgress?.(Math.min(99, Math.round(total * 100)), label);
+  };
+
+  const loadOne = (key: keyof typeof MODEL_PATHS, label: string) =>
+    loader
+      .loadAsync(MODEL_PATHS[key], (ev) => {
+        if (ev.total > 0) progressMap[key] = Math.min(1, ev.loaded / ev.total);
+        else progressMap[key] = Math.min(0.95, progressMap[key] + 0.08);
+        emit(label);
+      })
+      .then((gltf) => {
+        progressMap[key] = 1;
+        setMaxAnisotropy(gltf.scene, maxAniso);
+        emit(label);
+        return gltf;
+      });
+
+  cachedBundlePromise = Promise.all([
+    loadOne('r32', 'LOADING R32 GT-R'),
+    loadOne('minigun', 'LOADING MINIGUNS'),
+    loadOne('godzilla', 'LOADING GODZILLA'),
+    loadOne('driver', 'LOADING DRIVER'),
+    loadOne('landmine', 'LOADING LANDMINES'),
+    loadOne('roofGun', 'LOADING ROOF GUN'),
+    loadOne('intlAirport', 'LOADING INTL AIRPORT'),
+    loadOne('beaverAirport', 'LOADING BEAVER AIRFIELD'),
+    loadOne('cessna', 'LOADING CESSNA FLEET'),
+  ])
+    .then(([r32, minigun, godzilla, driver, landmine, roofGun, intlAirport, beaverAirport, cessna]) => {
+      onProgress?.(100, 'READY');
+      return {
+        r32Template: r32.scene,
+        minigunTemplate: minigun.scene,
+        godzillaTemplate: godzilla.scene,
+        godzillaClips: godzilla.animations || [],
+        driverTemplate: driver.scene,
+        landmineTemplate: landmine.scene,
+        roofGunTemplate: roofGun.scene,
+        intlAirportTemplate: intlAirport.scene,
+        beaverAirportTemplate: beaverAirport.scene,
+        cessnaTemplate: cessna.scene,
+      };
+    })
+    .catch((err) => {
+      cachedBundlePromise = null;
+      throw err;
+    });
+
+  return cachedBundlePromise;
+}
+
+/**
+ * Splits merged wheel/tire/brake_disc geometry into 4 exact corners (FL, FR, RL, RR)
+ * AFTER baking each mesh into pivot (Y-up, nose +X, right +Z) space, AND compacts
+ * each corner's vertices so its bounding box & spin pivot sit 100% on the wheel axle!
+ */
+function splitBakedWheelMesh(
+  bakedGeo: THREE.BufferGeometry
+): Map<'FL' | 'FR' | 'RL' | 'RR', { geo: THREE.BufferGeometry; box: THREE.Box3 }> {
+  const out = new Map<'FL' | 'FR' | 'RL' | 'RR', { geo: THREE.BufferGeometry; box: THREE.Box3 }>();
+  const posAttr = bakedGeo.attributes.position as THREE.BufferAttribute | undefined;
+  const normAttr = bakedGeo.attributes.normal as THREE.BufferAttribute | undefined;
+  const uvAttr = bakedGeo.attributes.uv as THREE.BufferAttribute | undefined;
+  const index = bakedGeo.index;
+  if (!posAttr || !index) return out;
+
+  const buckets: Record<'FL' | 'FR' | 'RL' | 'RR', number[]> = {
+    FL: [], FR: [], RL: [], RR: [],
+  };
+
+  for (let i = 0; i < index.count; i += 3) {
+    const a = index.getX(i);
+    const b = index.getX(i + 1);
+    const c = index.getX(i + 2);
+    // In pivot space: +X = front, -X = rear, +Z = right, -Z = left!
+    const cx = (posAttr.getX(a) + posAttr.getX(b) + posAttr.getX(c)) / 3;
+    const cz = (posAttr.getZ(a) + posAttr.getZ(b) + posAttr.getZ(c)) / 3;
+    const isFront = cx >= 0;
+    const isRight = cz >= 0;
+    const key = isFront ? (isRight ? 'FR' : 'FL') : (isRight ? 'RR' : 'RL');
+    buckets[key].push(a, b, c);
+  }
+
+  for (const key of ['FL', 'FR', 'RL', 'RR'] as const) {
+    const tris = buckets[key];
+    if (tris.length < 12) continue;
+    // Compact ONLY the vertices actually belonging to this single wheel corner!
+    const remap = new Int32Array(posAttr.count).fill(-1);
+    const newIdx: number[] = [];
+    const newPos: number[] = [];
+    const newNorm: number[] = [];
+    const newUv: number[] = [];
+    const box = new THREE.Box3();
+    const tmp = new THREE.Vector3();
+    let vCount = 0;
+
+    for (let i = 0; i < tris.length; i++) {
+      const oldV = tris[i];
+      let nv = remap[oldV];
+      if (nv === -1) {
+        nv = vCount++;
+        remap[oldV] = nv;
+        const px = posAttr.getX(oldV);
+        const py = posAttr.getY(oldV);
+        const pz = posAttr.getZ(oldV);
+        newPos.push(px, py, pz);
+        tmp.set(px, py, pz);
+        box.expandByPoint(tmp);
+        if (normAttr) newNorm.push(normAttr.getX(oldV), normAttr.getY(oldV), normAttr.getZ(oldV));
+        if (uvAttr) newUv.push(uvAttr.getX(oldV), uvAttr.getY(oldV));
+      }
+      newIdx.push(nv);
+    }
+
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(newPos, 3));
+    if (normAttr) g.setAttribute('normal', new THREE.Float32BufferAttribute(newNorm, 3));
+    if (uvAttr) g.setAttribute('uv', new THREE.Float32BufferAttribute(newUv, 2));
+    g.setIndex(newIdx);
+    g.computeBoundingBox();
+    g.computeBoundingSphere();
+    out.set(key, { geo: g, box });
+  }
+  return out;
+}
+
+/**
+ * Instantiates the user's actual Nissan Skyline GT-R R32 GLB:
+ * - Scaled to exact 4.60m length, nose facing +X, bottom wheels flush at y = 0
+ * - Exterior car_paint set to sleek metallic/clearcoat BLACK
+ * - Glass clear enough to see the real driver inside through windows
+ * - Wheel/tire/brake meshes split cleanly in BAKED pivot space (zero floating wheels!)
+ */
+export function instantiateR32(template: THREE.Group, isSoftwareGl: boolean): LoadedR32Asset {
+  const clone = template.clone(true);
+  clone.updateMatrixWorld(true);
+
+  let bodyPaintMat: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial | null = null;
+  const brakeMats: THREE.MeshStandardMaterial[] = [];
+  const headlightMats: THREE.MeshStandardMaterial[] = [];
+  const reverseLightMats: THREE.MeshStandardMaterial[] = [];
+
+  clone.traverse((child) => {
+    if (!(child as THREE.Mesh).isMesh) return;
+    const mesh = child as THREE.Mesh;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+
+    const origMat = mesh.material as THREE.MeshStandardMaterial;
+    if (!origMat || !origMat.name) return;
+    const mat = origMat.clone();
+    mesh.material = mat;
+    const mName = mat.name.toLowerCase();
+
+    if (mName === 'car_paint') {
+      const blackPaint = new THREE.MeshPhysicalMaterial({
+        name: 'car_paint_black',
+        color: new THREE.Color(0x0a0c12),
+        metalness: 0.72,
+        roughness: 0.2,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.08,
+        envMapIntensity: 1.6,
+      });
+      mesh.material = blackPaint;
+      bodyPaintMat = blackPaint;
+    } else if (mName === 'clear_glass') {
+      const glass = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(0x0c192c),
+        metalness: 0.1,
+        roughness: 0.06,
+        transparent: true,
+        opacity: isSoftwareGl ? 0.26 : 0.24,
+        depthWrite: false,
+        transmission: 0,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.05,
+        side: THREE.DoubleSide,
+      });
+      mesh.material = glass;
+      mesh.castShadow = false;
+      mesh.renderOrder = 4;
+    } else if (mName === 'red_glass' || mName === 'dark_red_glass') {
+      mat.color.setHex(0x991111);
+      mat.emissive.setHex(0xcc1111);
+      mat.emissiveIntensity = 1.6;
+      mat.transparent = false;
+      mat.opacity = 1;
+      mat.roughness = 0.15;
+      brakeMats.push(mat);
+    } else if (mName === 'orange_glass') {
+      mat.color.setHex(0xaa5500);
+      mat.emissive.setHex(0xf97316);
+      mat.emissiveIntensity = 0.5;
+      mat.transparent = false;
+    } else if (mName === 'backlight') {
+      mat.emissive.setHex(0xfff5e0);
+      mat.emissiveIntensity = 0.25;
+      reverseLightMats.push(mat);
+    } else if (mName === 'backlight_chrome' || mName === 'mirror' || mName === 'chrome') {
+      mat.metalness = 0.92;
+      mat.roughness = 0.12;
+      if (mName === 'backlight_chrome') {
+        mat.emissive.setHex(0xdceeff);
+        mat.emissiveIntensity = 0.25;
+        headlightMats.push(mat);
+      }
+    } else if (mName === 'wheel_metal') {
+      mat.color.setHex(0x3a404c);
+      mat.metalness = 0.82;
+      mat.roughness = 0.28;
+    } else if (mName === 'rubber.001') {
+      mat.color.setHex(0x111317);
+      mat.metalness = 0.05;
+      mat.roughness = 0.85;
+    } else if (mName === 'interior') {
+      mat.color.setHex(0x141820);
+      mat.roughness = 0.8;
+      mat.metalness = 0.08;
+      mat.side = THREE.DoubleSide;
+    } else if (mName === 'plastic' || mName === 'plastic.003') {
+      mat.color.setHex(0x171b22);
+      mat.roughness = 0.6;
+    }
+  });
+
+  // Normalize car: nose faces +X, bottom sits at y = 0, exact 4.60m length
+  const pivot = new THREE.Group();
+  clone.rotation.y = Math.PI / 2;
+  pivot.add(clone);
+  pivot.updateMatrixWorld(true);
+
+  const rawBox = new THREE.Box3().setFromObject(pivot);
+  const rawSize = new THREE.Vector3();
+  const rawCenter = new THREE.Vector3();
+  rawBox.getSize(rawSize);
+  rawBox.getCenter(rawCenter);
+
+  const scale = 4.6 / Math.max(0.01, rawSize.x);
+  clone.scale.multiplyScalar(scale);
+  clone.position.set(-rawCenter.x * scale, -rawBox.min.y * scale, -rawCenter.z * scale);
+  pivot.updateMatrixWorld(true);
+
+  // Measure actual car dimensions in normalized pivot space
+  const normBox = new THREE.Box3().setFromObject(pivot);
+  const normSize = new THREE.Vector3();
+  normBox.getSize(normSize);
+
+  // Split wheels in BAKED pivot space (guarantees zero offset / zero flipped axes!)
+  const wheelSources: Array<{ mesh: THREE.Mesh; mat: THREE.Material }> = [];
+  clone.traverse((child) => {
+    if (!(child as THREE.Mesh).isMesh) return;
+    const mesh = child as THREE.Mesh;
+    const mat = mesh.material as THREE.Material;
+    const mn = (mat?.name || '').toLowerCase();
+    if (mn === 'wheel_metal' || mn === 'rubber.001' || mn.startsWith('brake_disc')) {
+      wheelSources.push({ mesh, mat });
+    }
+  });
+
+  const wheels: THREE.Object3D[] = [];
+  const frontSteerPivots: THREE.Object3D[] = [];
+
+  if (wheelSources.length > 0) {
+    const invPivot = new THREE.Matrix4().copy(pivot.matrixWorld).invert();
+    const cornerGeos: Record<'FL' | 'FR' | 'RL' | 'RR', Array<{ geo: THREE.BufferGeometry; mat: THREE.Material; cast: boolean; recv: boolean }>> = {
+      FL: [], FR: [], RL: [], RR: [],
+    };
+    const cornerBoxes: Record<'FL' | 'FR' | 'RL' | 'RR', THREE.Box3> = {
+      FL: new THREE.Box3(), FR: new THREE.Box3(), RL: new THREE.Box3(), RR: new THREE.Box3(),
+    };
+
+    for (const { mesh, mat } of wheelSources) {
+      mesh.updateMatrixWorld(true);
+      const toPivot = new THREE.Matrix4().multiplyMatrices(invPivot, mesh.matrixWorld);
+      const baked = mesh.geometry.clone();
+      baked.applyMatrix4(toPivot);
+      baked.computeVertexNormals();
+      const split = splitBakedWheelMesh(baked);
+      baked.dispose();
+      if (split.size === 4) {
+        mesh.visible = false;
+        for (const [k, { geo, box }] of split.entries()) {
+          cornerGeos[k].push({ geo, mat, cast: mesh.castShadow, recv: mesh.receiveShadow });
+          cornerBoxes[k].union(box);
+        }
+      }
+    }
+
+    for (const k of ['FL', 'FR', 'RL', 'RR'] as const) {
+      const items = cornerGeos[k];
+      if (items.length === 0) continue;
+      const wCenter = new THREE.Vector3();
+      cornerBoxes[k].getCenter(wCenter);
+
+      const steerPivot = new THREE.Group();
+      steerPivot.position.copy(wCenter);
+      const spinPivot = new THREE.Group();
+      steerPivot.add(spinPivot);
+
+      for (const it of items) {
+        it.geo.translate(-wCenter.x, -wCenter.y, -wCenter.z);
+        const m = new THREE.Mesh(it.geo, it.mat);
+        m.castShadow = it.cast;
+        m.receiveShadow = it.recv;
+        spinPivot.add(m);
+      }
+
+      pivot.add(steerPivot);
+      wheels.push(spinPivot);
+      if (k === 'FL' || k === 'FR') frontSteerPivots.push(steerPivot);
+    }
+  }
+
+  return {
+    scene: pivot,
+    bodyPaintMat,
+    brakeMats,
+    headlightMats,
+    reverseLightMats,
+    wheels,
+    frontSteerPivots,
+    dims: {
+      length: normSize.x,
+      width: normSize.z,
+      roofY: normBox.max.y,
+      hoodY: normBox.max.y * 0.6,
+    },
+  };
+}
+
+/**
+ * Instantiates the user's actual Gatling Minigun GLB scaled to ~1.12m, muzzle pointing +X.
+ */
+export function instantiateMinigun(template: THREE.Group): LoadedMinigunAsset {
+  const clone = template.clone(true);
+  clone.traverse((child) => {
+    if ((child as THREE.Mesh).isMesh) {
+      const m = child as THREE.Mesh;
+      m.castShadow = true;
+      m.receiveShadow = false;
+    }
+  });
+
+  const pivot = new THREE.Group();
+  clone.rotation.y = Math.PI; // barrels at -X -> point +X
+  pivot.add(clone);
+  pivot.updateMatrixWorld(true);
+
+  const box = new THREE.Box3().setFromObject(pivot);
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+
+  const scale = 1.12 / Math.max(0.01, size.x);
+  clone.scale.multiplyScalar(scale);
+  clone.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
+  return { scene: pivot };
+}
+
+/**
+ * Instantiates the user's actual downloaded Landmine GLB scaled to 1.1m diameter,
+ * sitting flush on the tarmac at y = 0.0!
+ */
+export function instantiateLandmine(template: THREE.Group): LoadedLandmineAsset {
+  const clone = template.clone(true);
+  let emissiveMat: THREE.MeshStandardMaterial | null = null;
+  clone.traverse((child) => {
+    if (!(child as THREE.Mesh).isMesh) return;
+    const m = child as THREE.Mesh;
+    m.castShadow = true;
+    m.receiveShadow = true;
+    const mat = (m.material as THREE.MeshStandardMaterial).clone();
+    mat.emissive.setHex(0xff2424);
+    mat.emissiveIntensity = 1.4;
+    m.material = mat;
+    emissiveMat = mat;
+  });
+
+  const pivot = new THREE.Group();
+  pivot.add(clone);
+  pivot.updateMatrixWorld(true);
+
+  const box = new THREE.Box3().setFromObject(pivot);
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+
+  const scale = 1.15 / Math.max(0.01, Math.max(size.x, size.z));
+  clone.scale.multiplyScalar(scale);
+  clone.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+  return { scene: pivot, emissiveMat };
+}
+
+/**
+ * Instantiates the user's actual Car Combat Machine Gun GLB upright,
+ * centered at origin, bottom flush at y = 0, muzzle pointing +X!
+ */
+export function instantiateRoofMachineGun(template: THREE.Group): LoadedRoofGunAsset {
+  const clone = template.clone(true);
+  clone.traverse((child) => {
+    if (!(child as THREE.Mesh).isMesh) return;
+    const m = child as THREE.Mesh;
+    m.castShadow = true;
+    m.receiveShadow = false;
+  });
+
+  const pivot = new THREE.Group();
+  // Stand upright (+Z gun top -> +Y up), keeping +X muzzle facing forward
+  clone.rotation.x = -Math.PI / 2;
+  pivot.add(clone);
+  pivot.updateMatrixWorld(true);
+
+  const box = new THREE.Box3().setFromObject(pivot);
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+
+  // Scale cleanly to ~1.45m long roof-mounted combat machine gun
+  const targetLen = 1.45;
+  const scale = targetLen / Math.max(0.01, size.x);
+  clone.scale.multiplyScalar(scale);
+  clone.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+  pivot.updateMatrixWorld(true);
+
+  const finalBox = new THREE.Box3().setFromObject(pivot);
+  const finalSize = new THREE.Vector3();
+  finalBox.getSize(finalSize);
+
+  return {
+    scene: pivot,
+    barrelOffsetX: finalBox.max.x,
+    muzzleY: finalSize.y * 0.72,
+  };
+}
+
+/**
+ * Instantiates the user's actual primary Godzilla GLB (131 bones + embedded 9.96s animation!)
+ * with live foot/toe & collapse bone references for exact ground clamping.
+ */
+export function instantiateGodzilla(
+  template: THREE.Group,
+  clips: THREE.AnimationClip[]
+): LoadedGodzillaAsset {
+  const clone = SkeletonUtils.clone(template) as THREE.Group;
+  clone.updateMatrixWorld(true);
+
+  const materials: THREE.MeshStandardMaterial[] = [];
+
+  const findBone = (pattern: RegExp): THREE.Object3D | null => {
+    let found: THREE.Object3D | null = null;
+    clone.traverse((obj) => {
+      if (!found && pattern.test(obj.name)) found = obj;
+    });
+    return found;
+  };
+
+  clone.traverse((child) => {
+    if (!(child as THREE.Mesh).isMesh) return;
+    const mesh = child as THREE.Mesh;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const clonedMats = mats.map((orig) => {
+      const m = (orig as THREE.MeshStandardMaterial).clone();
+      m.emissive.setHex(m.emissiveMap ? 0x28b8ff : 0x0ea5e9);
+      m.emissiveIntensity = 0.65;
+      m.roughness = Math.min(0.88, m.roughness || 0.72);
+      materials.push(m);
+      return m;
+    });
+    mesh.material = Array.isArray(mesh.material) ? clonedMats : clonedMats[0];
+  });
+
+  // Normalize Godzilla: face +X, height = 36m, feet grounded at y = 0
+  const pivot = new THREE.Group();
+  clone.rotation.y = Math.PI / 2;
+  pivot.add(clone);
+  pivot.updateMatrixWorld(true);
+
+  const box = new THREE.Box3().setFromObject(pivot);
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+
+  const targetHeight = 36.0;
+  const scale = targetHeight / Math.max(0.01, size.y);
+  clone.scale.multiplyScalar(scale);
+  clone.position.set(
+    -center.x * scale * 0.25,
+    -box.min.y * scale,
+    -center.z * scale
+  );
+  pivot.updateMatrixWorld(true);
+
+  const bones = {
+    head: findBone(/headJA_JNT/i),
+    jaw: findBone(/jawJA_JNT/i),
+    neck: findBone(/neckJB_JNT|neckJA_JNT/i),
+    spine: findBone(/spineJD_JNT|spineJC_JNT/i),
+    tail: findBone(/tailJA_JNT/i),
+    tailMid: findBone(/tailJAG_JNT|tailJAF_JNT|tailJAE_JNT/i),
+    leftFoot: findBone(/l_footJA_JNT/i),
+    leftToes: findBone(/l_toesJA_JNT/i),
+    rightFoot: findBone(/r_footJA_JNT/i),
+    rightToes: findBone(/r_toesJA_JNT/i),
+  };
+
+  const groundSamples = [bones.leftToes, bones.rightToes, bones.leftFoot, bones.rightFoot].filter(
+    (b): b is THREE.Object3D => b !== null
+  );
+  const collapseSamples = [
+    bones.head,
+    bones.neck,
+    bones.spine,
+    bones.leftFoot,
+    bones.rightFoot,
+    bones.tail,
+    bones.tailMid,
+  ].filter((b): b is THREE.Object3D => b !== null);
+
+  return { scene: pivot, clips, materials, bones, groundSamples, collapseSamples };
+}
+
+/**
+ * Applies a world-space rotation delta onto a bone regardless of FBX/Sketchfab
+ * parent rotations or scale factors!
+ */
+const _tmpWorldQ = new THREE.Quaternion();
+const _tmpDeltaQ = new THREE.Quaternion();
+const _tmpParentQ = new THREE.Quaternion();
+const _tmpAxisLocal = new THREE.Vector3();
+
+function rotateBoneAroundPivotAxis(
+  bone: THREE.Object3D | null,
+  pivot: THREE.Object3D,
+  pivotAxis: THREE.Vector3,
+  angleRad: number
+): void {
+  if (!bone || !bone.parent) return;
+  pivot.updateMatrixWorld(true);
+  // Convert axis from pivot space -> bone parent space
+  pivot.getWorldQuaternion(_tmpWorldQ);
+  _tmpAxisLocal.copy(pivotAxis).normalize().applyQuaternion(_tmpWorldQ);
+  bone.parent.getWorldQuaternion(_tmpParentQ);
+  _tmpAxisLocal.applyQuaternion(_tmpParentQ.invert()).normalize();
+  // Convert delta into bone's local orientation
+  _tmpDeltaQ.setFromAxisAngle(_tmpAxisLocal, angleRad);
+  bone.quaternion.premultiply(_tmpDeltaQ);
+  bone.updateMatrixWorld(true);
+}
+
+/**
+ * Instantiates the user's actual rigged human race driver GLB (83 bones!)
+ * using WORLD-SPACE quaternion deltas & EXACT Hips_01 seat alignment so he
+ * sits cleanly INSIDE the black R32 right-hand-drive cabin (never sideways,
+ * never poking through the hood or roof!).
+ */
+export function instantiateDriver(template: THREE.Group): LoadedDriverAsset {
+  const clone = SkeletonUtils.clone(template) as THREE.Group;
+  clone.traverse((child) => {
+    if ((child as THREE.Mesh).isMesh) {
+      const m = child as THREE.Mesh;
+      m.castShadow = false;
+      m.receiveShadow = true;
+      m.frustumCulled = false;
+    }
+  });
+
+  const findBone = (pattern: RegExp): THREE.Object3D | null => {
+    let found: THREE.Object3D | null = null;
+    clone.traverse((obj) => {
+      if (!found && pattern.test(obj.name)) found = obj;
+    });
+    return found;
+  };
+
+  const bones = {
+    hips: findBone(/^Hips_01$/i),
+    spine: findBone(/^Spine_02$/i),
+    spine1: findBone(/^Spine1_03$/i),
+    spine2: findBone(/^Spine2_04$/i),
+    neck: findBone(/^Neck_05$/i),
+    head: findBone(/^Head_06$/i),
+    leftArm: findBone(/^LeftArm/i),
+    leftForeArm: findBone(/^LeftForeArm/i),
+    rightArm: findBone(/^RightArm/i),
+    rightForeArm: findBone(/^RightForeArm/i),
+    leftUpLeg: findBone(/^LeftUpLeg/i),
+    leftLeg: findBone(/^LeftLeg/i),
+    rightUpLeg: findBone(/^RightUpLeg/i),
+    rightLeg: findBone(/^RightLeg/i),
+  };
+
+  const pivot = new THREE.Group();
+  clone.rotation.y = Math.PI / 2; // facing +Z -> +X
+  pivot.add(clone);
+  pivot.updateMatrixWorld(true);
+
+  const box = new THREE.Box3().setFromObject(pivot);
+  const size = new THREE.Vector3();
+  box.getSize(size);
+  // Compact racing-seated scale so helmet sits cleanly under the 1.29m R32 roof!
+  const scale = 1.46 / Math.max(0.01, size.y);
+  clone.scale.multiplyScalar(scale);
+  pivot.updateMatrixWorld(true);
+
+  // Use WORLD axes in pivot space: +X forward, +Y up, +Z right!
+  // Right-hand rule around +Z: positive rotates +Y -> -X (back), negative rotates +Y -> +X (forward)!
+  // So for thighs hanging straight down (-Y), rotating around +Z by +1.42 swings them FORWARD (+X)!
+  const AXIS_RIGHT = new THREE.Vector3(0, 0, 1);
+  const AXIS_UP = new THREE.Vector3(0, 1, 0);
+
+  // Seated legs: thighs horizontal forward (+X), shins straight down into footwell!
+  rotateBoneAroundPivotAxis(bones.leftUpLeg, pivot, AXIS_RIGHT, 1.42);
+  rotateBoneAroundPivotAxis(bones.rightUpLeg, pivot, AXIS_RIGHT, 1.42);
+  rotateBoneAroundPivotAxis(bones.leftLeg, pivot, AXIS_RIGHT, -1.32);
+  rotateBoneAroundPivotAxis(bones.rightLeg, pivot, AXIS_RIGHT, -1.32);
+
+  // Slight sporty torso recline
+  rotateBoneAroundPivotAxis(bones.spine, pivot, AXIS_RIGHT, 0.14);
+  rotateBoneAroundPivotAxis(bones.head, pivot, AXIS_RIGHT, -0.1);
+
+  // Arms forward toward the R32 steering wheel (from down-ish A-pose -> forward +X!)
+  rotateBoneAroundPivotAxis(bones.leftArm, pivot, AXIS_RIGHT, 0.85);
+  rotateBoneAroundPivotAxis(bones.rightArm, pivot, AXIS_RIGHT, 0.85);
+  rotateBoneAroundPivotAxis(bones.leftArm, pivot, AXIS_UP, -0.18);
+  rotateBoneAroundPivotAxis(bones.rightArm, pivot, AXIS_UP, 0.18);
+  rotateBoneAroundPivotAxis(bones.leftForeArm, pivot, AXIS_RIGHT, 0.35);
+  rotateBoneAroundPivotAxis(bones.rightForeArm, pivot, AXIS_RIGHT, 0.35);
+
+  pivot.updateMatrixWorld(true);
+
+  // Align driver's ACTUAL Hips_01 world position precisely onto the R32 RHD seat!
+  if (bones.hips) {
+    const hipW = new THREE.Vector3();
+    bones.hips.getWorldPosition(hipW);
+    const targetSeatX = -0.26;
+    const targetSeatY = 0.44;
+    const targetSeatZ = 0.34; // Right-hand-drive side of the R32!
+    clone.position.set(
+      clone.position.x + (targetSeatX - hipW.x),
+      clone.position.y + (targetSeatY - hipW.y),
+      clone.position.z + (targetSeatZ - hipW.z)
+    );
+    pivot.updateMatrixWorld(true);
+  }
+
+  const restPose = new Map<THREE.Object3D, THREE.Quaternion>();
+  for (const b of Object.values(bones)) {
+    if (b) restPose.set(b, b.quaternion.clone());
+  }
+
+  return { scene: pivot, bones, restPose };
+}
+
+export function instantiateInternationalAirport(
+  template: THREE.Group,
+  targetSpanX = 390
+): THREE.Group {
+  const clone = template.clone(true);
+  clone.updateMatrixWorld(true);
+
+  const rawBox = new THREE.Box3().setFromObject(clone);
+  const rawSize = new THREE.Vector3();
+  const rawCenter = new THREE.Vector3();
+  rawBox.getSize(rawSize);
+  rawBox.getCenter(rawCenter);
+
+  const scale = targetSpanX / Math.max(1, rawSize.x);
+  const pivot = new THREE.Group();
+  clone.scale.multiplyScalar(scale);
+  clone.position.set(-rawCenter.x * scale, 0.08, -rawCenter.z * scale);
+  pivot.add(clone);
+
+  clone.traverse((child) => {
+    if (!(child as THREE.Mesh).isMesh) return;
+    const mesh = child as THREE.Mesh;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const cloned = mats.map((orig) => {
+      if (!orig) return orig;
+      const m = (orig as THREE.MeshStandardMaterial).clone();
+      m.side = THREE.DoubleSide;
+      if (m.roughness !== undefined) m.roughness = Math.max(0.45, Math.min(0.92, m.roughness || 0.72));
+      if (m.metalness !== undefined) m.metalness = Math.min(0.45, m.metalness || 0.12);
+      if (m.transparent && m.opacity < 0.95) {
+        m.depthWrite = false;
+      }
+      return m;
+    });
+    mesh.material = Array.isArray(mesh.material) ? cloned : cloned[0];
+    const mb = new THREE.Box3().setFromObject(mesh);
+    const ms = new THREE.Vector3();
+    mb.getSize(ms);
+    mesh.castShadow = ms.y > 4 && ms.x < 300;
+    mesh.receiveShadow = true;
+  });
+
+  return pivot;
+}
+
+export function instantiateBeaverAirport(
+  template: THREE.Group,
+  scale = 4.5
+): THREE.Group {
+  const clone = template.clone(true);
+  clone.updateMatrixWorld(true);
+
+  const rawBox = new THREE.Box3().setFromObject(clone);
+  const rawCenter = new THREE.Vector3();
+  rawBox.getCenter(rawCenter);
+
+  const pivot = new THREE.Group();
+  clone.scale.multiplyScalar(scale);
+  clone.position.set(-rawCenter.x * scale, 0.07, -rawCenter.z * scale);
+  pivot.add(clone);
+
+  clone.traverse((child) => {
+    if (!(child as THREE.Mesh).isMesh) return;
+    const mesh = child as THREE.Mesh;
+    const name = `${mesh.name || ''}`.toLowerCase();
+    if (/waterair|sand[13]/.test(name)) {
+      mesh.visible = false;
+      return;
+    }
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const cloned = mats.map((orig) => {
+      if (!orig) return orig;
+      const m = (orig as THREE.MeshStandardMaterial).clone();
+      m.side = THREE.DoubleSide;
+      m.roughness = 0.78;
+      m.metalness = 0.1;
+      if (m.map && (m.transparent || /palm|shrub|plant|fence|wire/.test(name))) {
+        m.alphaTest = 0.35;
+        m.transparent = false;
+      }
+      return m;
+    });
+    mesh.material = Array.isArray(mesh.material) ? cloned : cloned[0];
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+  });
+
+  return pivot;
+}
+
+export function instantiateCessna(template: THREE.Group): THREE.Group {
+  const clone = template.clone(true);
+  clone.traverse((child) => {
+    if (!(child as THREE.Mesh).isMesh) return;
+    const mesh = child as THREE.Mesh;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const cloned = mats.map((orig) => {
+      if (!orig) return orig;
+      const m = (orig as THREE.MeshStandardMaterial).clone();
+      m.side = THREE.DoubleSide;
+      if (m.transparent && m.opacity < 0.9) {
+        m.roughness = 0.12;
+        m.metalness = 0.25;
+      } else {
+        m.roughness = Math.min(0.65, m.roughness || 0.42);
+        m.metalness = Math.min(0.4, m.metalness || 0.18);
+      }
+      return m;
+    });
+    mesh.material = Array.isArray(mesh.material) ? cloned : cloned[0];
+  });
+
+  const pivot = new THREE.Group();
+  clone.rotation.y = Math.PI / 2;
+  pivot.add(clone);
+  pivot.updateMatrixWorld(true);
+
+  const box = new THREE.Box3().setFromObject(pivot);
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+
+  const wingSpan = Math.max(size.z, size.x);
+  const scale = 11.8 / Math.max(0.01, wingSpan);
+  clone.scale.multiplyScalar(scale);
+  clone.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+  return pivot;
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Godzilla vs Godzilla",
+  "description": "Drive the Nissan Skyline GT-R R32 against the 2019 Legendary Godzilla in a stormy, destructible open-world airport.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

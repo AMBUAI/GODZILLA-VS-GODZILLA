@@ -1,0 +1,1300 @@
+# GODZILLA VS GODZILLA — COMPLETE GAME DEVELOPMENT MASTER PROMPT
+
+## 1. PROJECT IDENTITY AND OBJECTIVE
+
+Build a complete, playable mobile game titled **GODZILLA VS GODZILLA** from scratch.
+
+This is a new project. There is no existing game code or project structure to preserve.
+
+Do not create a simple prototype, static demonstration, landing page, or visual mock-up. Build an actual interactive game with working driving physics, vehicle controls, enemy AI, combat, weapons, damage, health, cinematics, menus, settings, and game progression.
+
+The game must be designed primarily for mobile devices in landscape orientation.
+
+The game should combine:
+- Retro pixelated visual styling inspired by Pixel Car Racer.
+- Cinematic presentation inspired by major action games.
+- Open-world driving inspired by Indian Bikes Driving 3D.
+- A powerful, atmospheric Godzilla encounter.
+- Realistic-feeling vehicle physics and aggressive drifting.
+- A challenging roguelike gameplay loop.
+
+The game should be technically organised, modular, responsive, and maintainable.
+
+Do not use placeholder buttons for essential gameplay functionality. Do not simulate gameplay using prerecorded animations when actual interactive mechanics are required.
+
+If an asset is unavailable, create a clearly identified temporary asset or placeholder and keep its implementation replaceable. Never silently omit a feature.
+
+---
+
+# 2. GAME STORY AND OPENING CINEMATIC
+
+The game begins with a cinematic sequence.
+
+### Scene 1 — Godzilla attacks
+
+Show the 2019 Legendary Godzilla attacking an airport.
+
+Establish the enormous scale of Godzilla, the destruction, panic, and the airport environment.
+
+Godzilla should look like the 2019 version from Godzilla: King of the Monsters:
+- Massive reptilian body.
+- Dark, rugged skin.
+- Large dorsal plates.
+- Glowing blue dorsal plates when charging atomic breath.
+- Recognisable Legendary Godzilla proportions.
+
+### Scene 2 — The phone call
+
+Cut to the player at home.
+
+The player receives a phone call informing them that they have been summoned to stop Godzilla.
+
+The player responds to the call, picks up their glasses and car keys, and prepares to leave.
+
+### Scene 3 — Nissan Skyline reveal
+
+Show the Nissan Skyline GT-R R32.
+
+Use a cinematic front-facing camera angle.
+
+The headlights switch on dramatically.
+
+Play an authentic, aggressive Nissan R32 RB26DETT engine-start sound.
+
+The engine should sound like the actual RB26DETT, not a generic sports-car engine.
+
+### Scene 4 — Journey to the airport
+
+The player drives towards the airport.
+
+Show the R32 moving through the environment.
+
+Transition smoothly from the cinematic sequence into interactive gameplay.
+
+### Scene 5 — Mission begins
+
+Display the mission objective:
+
+TAKE DOWN GODZILLA.
+
+The player gains control of the R32.
+
+The opening cinematic must play when starting a fresh run.
+
+---
+
+# 3. VISUAL STYLE AND GRAPHICS
+
+Use a retro pixelated visual style, inspired by Pixel Car Racer, but with cinematic presentation.
+
+The graphics should not look like a basic 8-bit game.
+
+Aim for detailed pixel art with:
+- Carefully designed vehicle sprites or models.
+- Detailed Godzilla animations.
+- Atmospheric backgrounds.
+- Animated environmental effects.
+- Lighting and reflections.
+- Weather effects.
+- Detailed explosions and destruction.
+- Smooth transitions between gameplay and cinematics.
+
+The gameplay camera should create a convincing driving environment.
+
+Use 2D pixel art, pseudo-3D, or 2.5D rendering where appropriate, but keep the visual perspective consistent and ensure that the car, Godzilla, weapons, and environment can interact convincingly.
+
+Do not substitute unrelated generic cars or monsters.
+
+---
+
+# 4. PLAYER VEHICLE — NISSAN SKYLINE GT-R R32
+
+The player's vehicle is a Nissan Skyline GT-R R32, also historically nicknamed Godzilla.
+
+Use accurate R32 proportions and recognisable exterior styling.
+
+The vehicle should have:
+- Authentic R32 front fascia.
+- Correct headlight arrangement.
+- Characteristic rear spoiler.
+- Detailed wheels and tyres.
+- Realistic body proportions.
+- Visible windows.
+- Animated wheels.
+- Working headlights.
+- Working brake lights.
+- Exhaust effects.
+- RB26DETT engine sound.
+- Visible vehicle damage.
+
+The vehicle must remain recognisably an R32 throughout the game.
+
+### Vehicle performance
+
+Maximum top speed: **240 km/h**.
+
+The speedometer must never allow the vehicle to exceed this maximum speed under normal gameplay.
+
+Create convincing acceleration and deceleration.
+
+Speed should depend on:
+- Throttle input.
+- Braking.
+- Gear selection.
+- Vehicle momentum.
+- Collisions.
+- Drifting.
+- Surface conditions.
+- Vehicle damage.
+
+### Transmission
+
+Provide two transmission modes:
+
+1. Automatic.
+2. Manual.
+
+The player must be able to change transmission mode in the game settings.
+
+Automatic mode:
+- Gears change automatically.
+- Gear changes should respond to engine RPM and speed.
+
+Manual mode:
+- Player controls gear up and gear down.
+- Display the current gear.
+- Include reverse.
+- Make engine RPM respond appropriately to gear changes.
+
+Do not force the player to use manual transmission.
+
+---
+
+# 5. DRIVING PHYSICS AND DRIFTING
+
+Drifting is a major gameplay mechanic.
+
+The R32 must feel like a proper drift machine.
+
+Implement actual interactive drifting rather than simply rotating the vehicle sprite.
+
+### Steering
+
+Provide a realistic interactive steering wheel.
+
+The wheel should:
+- Rotate according to finger movement.
+- Respond smoothly.
+- Return towards its centre when released.
+- Control the vehicle's steering direction.
+- Support adjustable sensitivity in settings.
+
+### Acceleration and braking
+
+Provide two separate pedals:
+- Accelerator on the right.
+- Brake on the left.
+
+Do not include a clutch pedal.
+
+Holding the accelerator increases throttle.
+
+Holding the brake applies braking with ABS-style behaviour.
+
+The pedals must support multitouch.
+
+### Drifting
+
+Implement:
+- Rear-wheel traction loss.
+- Power slides.
+- Handbrake drifting.
+- Counter-steering.
+- Adjustable drift angle.
+- Long sustained drifts.
+- Drift smoke.
+- Tyre skid marks.
+- Wet-road drifting.
+- Drift recovery.
+- Suspension reactions.
+
+The player must be able to perform aggressive drifts around the airport.
+
+Drifting should depend on steering, throttle, speed, handbrake, and road conditions.
+
+### Drift scoring
+
+Introduce a drift scoring system.
+
+Award points according to:
+- Drift angle.
+- Drift duration.
+- Drift distance.
+- Speed.
+- Consecutive drift combinations.
+
+Display drift scores during gameplay without obstructing the main view.
+
+### Driving camera
+
+Provide three selectable camera views.
+
+1. First-person cockpit.
+2. Third-person rear chase.
+3. Top-down overhead.
+
+Use an eye/camera icon to switch between them.
+
+Keep HUD elements in consistent positions across all three camera modes.
+
+### First-person cockpit
+
+Show:
+- Steering wheel.
+- Player's hands and arms.
+- Dashboard.
+- Gear information.
+- Speedometer and tachometer.
+- Windshield.
+- Windshield wipers.
+- Appropriate weapon deployment and firing animations where visible.
+
+### Third-person view
+
+Show:
+- Complete R32.
+- Animated wheels.
+- Vehicle suspension.
+- Drifting.
+- Smoke.
+- Skid marks.
+- Collisions.
+- Vehicle damage.
+
+### Top-down view
+
+Show the car from directly overhead, with the surrounding airport environment visible.
+
+---
+
+# 6. VEHICLE HEALTH AND DAMAGE
+
+The R32 has **250 HP**.
+
+Implement four damage stages.
+
+| Health | Vehicle condition |
+|---|---|
+| 250–188 HP | Normal condition |
+| 187–125 HP | Visible body damage, scratches and broken lights |
+| 124–63 HP | Smoke and reduced handling |
+| 62–1 HP | Severe damage and heavy engine smoke |
+| 0 HP | Vehicle destroyed |
+
+Damage should be visible on the vehicle.
+
+Damage should affect driving behaviour.
+
+At 0 HP:
+- The vehicle is destroyed.
+- The current run ends.
+- The game transitions to the game-over sequence.
+- The player cannot repair or recover the destroyed vehicle.
+
+The player must start a fresh run to play again.
+
+Repair stations may exist during gameplay and restore vehicle health, but they cannot revive a vehicle after it reaches 0 HP.
+
+---
+
+# 7. AIRPORT ENVIRONMENT
+
+Build a large, open, free-roaming airport environment.
+
+Do not make it a fixed racing circuit.
+
+The player must be able to drive freely around the airport.
+
+The airport should include:
+
+- Airport terminal.
+- Aircraft hangars.
+- Runways.
+- Taxiways.
+- Parking areas.
+- Service roads.
+- Control tower.
+- Airport lighting.
+- Ground equipment.
+- Airport service vehicles.
+- Aircraft parking areas.
+- Stunt ramps.
+- Elevated roads.
+- Drift areas.
+- Parking structures.
+- Open areas suitable for high-speed driving.
+
+### Aircraft
+
+Include approximately two or three aircraft in the airport.
+
+Include:
+- Private aircraft.
+- At least one jet.
+
+Godzilla must be able to interact with the environment and attack airport structures and aircraft.
+
+### Stunt locations
+
+Include:
+- Ramps.
+- Jumps.
+- Drift zones.
+- Elevated roads.
+- Parking structures.
+- A tall building with a ramp leading to its top.
+
+The tall building must be sufficiently high to let the player launch attacks from approximately Godzilla's height.
+
+Do not make every location an obstacle. The airport must have enough open space for high-speed driving and drifting.
+
+### Environmental destruction
+
+Implement destructible airport structures where technically feasible.
+
+Godzilla should be able to:
+- Damage structures.
+- Destroy suitable airport objects.
+- Attack aircraft.
+- Leave visible destruction behind.
+
+Destruction must have actual gameplay consequences and visual feedback.
+
+---
+
+# 8. WEATHER AND ATMOSPHERE
+
+The game takes place at night.
+
+The atmosphere should feature stormy evenings and midnight thunderstorms.
+
+Implement:
+- Heavy rain.
+- Variable rainfall intensity.
+- Wet road surfaces.
+- Reflections.
+- Tyre spray.
+- Headlights illuminating rainfall.
+- Blue airport runway lights.
+- Fog.
+- Smoke.
+- Thunder.
+- Lightning.
+- Windshield droplets.
+- Animated windshield wipers.
+
+Godzilla's blue atomic breath must illuminate nearby rain, roads, buildings, and surrounding objects.
+
+Weather should influence driving.
+
+Wet surfaces should reduce grip and make drifting more challenging.
+
+The weather should enhance atmosphere without making the gameplay impossible to see.
+
+---
+
+# 9. GODZILLA — ENEMY DESIGN
+
+The main enemy is the 2019 Legendary Godzilla from Godzilla: King of the Monsters.
+
+Godzilla has **1,000 HP**.
+
+His appearance must remain consistent throughout the game.
+
+Include:
+- Massive reptilian body.
+- Dark textured skin.
+- Large dorsal plates.
+- Glowing blue dorsal plates.
+- Blue atomic breath.
+- Large tail.
+- Heavy footsteps.
+- Roaring animations.
+- Movement animations.
+- Damage reactions.
+
+Godzilla must be physically much larger than the R32.
+
+### Free roaming
+
+Godzilla must freely roam around the airport.
+
+He must not remain locked inside a small arena.
+
+He can:
+- Walk around the airport.
+- Attack airport structures.
+- Attack aircraft.
+- Roar.
+- Cause destruction.
+- Notice the player's car.
+- Chase the player.
+- Lose track of the player.
+- Resume roaming.
+
+### Detection and chasing
+
+Godzilla should detect the R32 when the player comes into his awareness range.
+
+When he notices the player, he should attempt to follow and attack them.
+
+However:
+- Godzilla must not have omniscient tracking.
+- He must sometimes lose sight of the player.
+- He should investigate the last known position.
+- He must not instantly know the player's exact location at all times.
+
+Godzilla should be moderately intelligent and aggressive.
+
+The R32 must be considerably faster than Godzilla.
+
+The player should be able to escape him by driving away.
+
+---
+
+# 10. GODZILLA ATTACKS
+
+Implement the following attacks.
+
+### Atomic breath
+
+Godzilla charges his atomic breath.
+
+During charging:
+- His dorsal plates progressively illuminate blue.
+- Charging should be visually noticeable.
+- The player should have an opportunity to react.
+
+Godzilla aims at the player's approximate or last known position.
+
+The beam should be avoidable.
+
+If the player moves away, the beam can miss.
+
+Atomic breath damage:
+
+**20 HP per second of continuous contact.**
+
+Damage should accumulate while the beam is contacting the vehicle.
+
+Do not apply the full damage every frame.
+
+### Tail attack
+
+Godzilla performs tail sweeps.
+
+The tail should have physical impact and knockback.
+
+### Stomp attack
+
+Godzilla stomps the ground.
+
+Create ground shockwaves and appropriate effects.
+
+The player should be able to avoid the affected area.
+
+### Roars
+
+Godzilla should have powerful roar animations and sound effects.
+
+Roars should contribute to the atmosphere.
+
+### Increased aggression
+
+Godzilla becomes more aggressive as his health decreases.
+
+---
+
+# 11. GODZILLA HEALTH AND AGGRESSION PHASES
+
+Godzilla has a maximum health of **1,000 HP**.
+
+His aggression changes according to remaining health.
+
+| Remaining health | Behaviour |
+|---|---|
+| 1,000–501 HP | Normal |
+| 500–101 HP | Angry |
+| 100–1 HP | Rampage |
+| 0 HP | Defeated |
+
+### Normal phase
+
+Godzilla behaves normally.
+
+He roams, investigates, attacks the airport, and chases the player when detected.
+
+### Angry phase
+
+Begins at 500 HP or below.
+
+Godzilla becomes more aggressive.
+
+Increase his attack frequency and pursuit intensity.
+
+### Rampage phase
+
+Begins at 100 HP or below.
+
+Godzilla enters his most aggressive state.
+
+His attacks become more frequent and dangerous.
+
+His animations, roars, and visual effects should communicate his anger.
+
+Do not change the health thresholds.
+
+---
+
+# 12. WEAPON SYSTEM
+
+The R32 has six weapon systems.
+
+Every weapon must have:
+- A dedicated HUD button.
+- Visible ammunition.
+- A cooldown indicator.
+- A proper firing or deployment animation.
+- Appropriate sound effects.
+- Visible projectile or deployment behaviour.
+- Reloading or refilling feedback.
+
+Weapons must be physically represented on the car.
+
+Do not make weapons appear out of nowhere.
+
+### Weapon 1 — Central heavy gun
+
+Mount a large heavy gun above the car's roof.
+
+Its position must be central.
+
+It must be positioned between the two rocket/grenade launcher pods.
+
+A dedicated HUD button activates it.
+
+Ammunition: **50 bullets.**
+
+Cooldown: **5–7 seconds.**
+
+Implement:
+- Physical weapon deployment where appropriate.
+- Muzzle flashes.
+- Recoil.
+- Shell ejection.
+- Firing sound.
+- Projectile impacts.
+- Mechanical reset and reloading.
+
+Godzilla must be within this weapon's firing range.
+
+If he is out of range, display:
+
+GODZILLA NOT IN RANGE
+
+Do not invent an unnecessarily complicated firing system.
+
+### Weapon 2 — Dual rocket and grenade launchers
+
+Install two launcher pods symmetrically on either side of the central heavy gun.
+
+Use one main HUD button.
+
+Provide a small selector to switch between:
+- Rockets.
+- Grenades.
+
+Ammunition:
+- 6 rockets.
+- 6 grenades.
+
+Cooldown: **13 seconds.**
+
+The launcher pods must physically open and deploy.
+
+The ammunition must visibly emerge and launch.
+
+Rockets and grenades must have appropriate projectile movement and impact effects.
+
+Use separate ammunition counters for rockets and grenades.
+
+Godzilla must be within firing range.
+
+If out of range, display:
+
+GODZILLA NOT IN RANGE
+
+### Weapon 3 — Landmines
+
+Provide a dedicated landmine button.
+
+Ammunition: **5 landmines.**
+
+Cooldown: **9–10 seconds.**
+
+Implement:
+- Rear deployment compartment.
+- Compartment opening.
+- Mine dropping onto the road.
+- Small bounce after deployment.
+- Arming animation.
+
+Mines remain on the ground until Godzilla walks over them.
+
+When Godzilla's foot contacts a mine:
+- Trigger the explosion.
+- Apply damage.
+- Show the ground-level blast.
+- Play the explosion sound.
+
+Multiple deployed mines may remain on the ground simultaneously.
+
+Godzilla is too large to notice the mines.
+
+He must not deliberately target, destroy, or avoid them, including through atomic breath.
+
+Landmines can be deployed anywhere.
+
+Do not apply Godzilla range restrictions to landmines.
+
+### Weapon 4 — Ten-missile barrage
+
+Provide a dedicated HUD button.
+
+The car must have two concealed missile compartments, one on either side.
+
+Ammunition: **10 missiles per full salvo.**
+
+Cooldown: **13 seconds.**
+
+When activated:
+- Both compartments open.
+- All ten missiles launch simultaneously.
+- Do not launch them in separate waves.
+- Each missile follows a different flight trajectory.
+- Some missiles take higher arcs.
+- Some approach from the left or right.
+- Some use lower, flatter trajectories.
+- All missiles independently track towards Godzilla.
+- Missiles should converge on different body areas.
+
+Each missile must have:
+- Exhaust flame.
+- Smoke trail.
+- Individual movement.
+- Individual impact.
+- Individual explosion.
+
+After firing, both compartments close.
+
+Use thermal sensing for target acquisition.
+
+Godzilla must be within firing range.
+
+If he is out of range, display:
+
+GODZILLA NOT IN RANGE
+
+### Weapon 5 — Oil spill
+
+Provide a dedicated oil spill button.
+
+Cooldown: **5–7 seconds.**
+
+Continuous spilling duration: **3 seconds per activation.**
+
+The R32 releases a long, continuous oil trail behind it.
+
+The oil trail must:
+- Follow the actual driving path.
+- Spread visibly across the wet airport road.
+- Remain visible.
+- Have a reflective appearance.
+
+When Godzilla's feet contact the oil:
+- He slips.
+- He loses balance.
+- He temporarily falls or stumbles.
+- He recovers and resumes movement.
+
+The oil spill can be deployed anywhere.
+
+Do not apply Godzilla range restrictions.
+
+Implement a visible oil reserve/refill indicator.
+
+### Weapon 6 — Twin six-barrel rotary miniguns
+
+Use two six-barrel rotary miniguns inspired by the M134 design.
+
+There must be:
+- One minigun on the left side.
+- One minigun on the right side.
+
+They must be mounted symmetrically.
+
+Both guns deploy from concealed side compartments.
+
+Ammunition: **250 bullets for the twin minigun system.**
+
+Cooldown: **5–7 seconds.**
+
+Firing behaviour:
+- Automatic continuous firing while the player holds the weapon button.
+- Both guns fire simultaneously.
+- The six barrels on each gun rotate while firing.
+- Barrel rotation speed increases appropriately.
+- Muzzle flashes.
+- Shell ejection.
+- Recoil.
+- Firing sounds.
+- Visible impacts.
+
+When the player releases the button, firing stops.
+
+When ammunition is exhausted, the guns stop firing.
+
+Both guns reload together.
+
+Godzilla must be within firing range.
+
+If he is out of range, display:
+
+GODZILLA NOT IN RANGE
+
+---
+
+# 13. WEAPON COOLDOWN AND RELOADING SYSTEM
+
+Every weapon has its own cooldown.
+
+The cooldown begins immediately after the weapon is used.
+
+It must not begin before activation.
+
+Display the correct status on the HUD:
+
+- RELOADING
+- REFILLING
+
+Display a numerical countdown.
+
+When the cooldown reaches zero, the weapon becomes available again.
+
+Use these cooldown ranges:
+
+| Weapon | Cooldown |
+|---|---|
+| Central heavy gun | 5–7 seconds |
+| Twin miniguns | 5–7 seconds |
+| Landmines | 9–10 seconds |
+| Ten-missile barrage | 13 seconds |
+| Rocket/grenade launcher | 13 seconds |
+| Oil spill | 5–7 seconds |
+
+Each weapon must operate independently.
+
+One weapon's cooldown must not block the use of another available weapon.
+
+Treat the listed ammunition quantities as the weapon's usable load for the current cycle. When reloading or refilling completes, restore the appropriate load.
+
+Do not introduce an unnecessarily complicated inventory or ammunition economy.
+
+---
+
+# 14. MOBILE GAMEPLAY HUD
+
+The game must be designed for landscape mobile screens.
+
+The HUD must fit the screen without webpage-style scrolling.
+
+All controls should remain accessible while playing.
+
+### Steering wheel
+
+Place a realistic interactive steering wheel in the bottom-left corner.
+
+It should:
+- Rotate according to finger movement.
+- Be semi-transparent.
+- Respond smoothly.
+- Return towards centre.
+- Remain visible during gameplay.
+
+### Pedals
+
+Place two realistic car pedals in the bottom-right corner.
+
+Right pedal: Accelerator.
+
+Left pedal: Brake.
+
+Do not include a clutch pedal.
+
+The pedals must be:
+- Semi-transparent.
+- Realistically shaped.
+- Responsive to touch.
+- Animated when pressed.
+- Designed for multitouch.
+
+### Other HUD elements
+
+Include:
+
+Top-left:
+- Minimap.
+- Player position.
+- Approximate Godzilla location.
+- Mission information.
+
+Top-centre:
+- Godzilla health bar.
+- Current aggression phase.
+
+Top-right:
+- R32 health.
+- Camera switching button.
+
+Right side:
+- Six weapon controls.
+- Rocket/grenade selector.
+- Weapon ammunition counters.
+- Cooldown indicators.
+
+Left side:
+- Handbrake.
+
+Bottom-centre:
+- Speedometer.
+- RPM/tachometer.
+- Current gear.
+
+### HUD appearance
+
+Use semi-transparent controls.
+
+Do not obscure the main gameplay area.
+
+Controls should become more visible when pressed.
+
+Provide settings for:
+- HUD size.
+- HUD opacity.
+- Steering sensitivity.
+
+Keep HUD positioning consistent between all three camera modes.
+
+---
+
+# 15. SPEEDOMETER AND TACHOMETER
+
+Use two modern circular gauges near the bottom centre.
+
+Do not use rectangular speed displays as the main gauges.
+
+### Speedometer
+
+Display speed in km/h.
+
+Maximum displayed speed: 240 km/h.
+
+Use:
+- Circular gauge.
+- Metallic ring.
+- Dark background.
+- White markings.
+- Subtle blue illumination.
+- Smooth moving needle.
+
+### RPM gauge
+
+Use a separate circular tachometer.
+
+Include:
+- RPM markings.
+- Redline zone.
+- Smooth needle movement.
+- Engine response to throttle and gear changes.
+
+Display the current gear prominently as a digital number.
+
+The gauges must react in real time.
+
+When the vehicle is badly damaged, display appropriate warning illumination.
+
+---
+
+# 16. MAIN DASHBOARD
+
+The dashboard is the game's first screen.
+
+Use the exact photograph that the developer will upload from the following reference article:
+
+https://www.drive.com.au/news/nissan-r32-skyline-gtr-to-get-electric-power/
+
+The developer will provide the actual photograph separately.
+
+IMPORTANT:
+- Extract and use the exact uploaded photograph.
+- Do not generate a replacement.
+- Do not substitute another R32 photograph.
+- Do not change the car's appearance.
+- Preserve the original composition and visual identity.
+- Do not apply unnecessary filters or artistic transformations.
+- Fit the image to the landscape dashboard while preserving the important subject.
+- If the photograph is unavailable, request it instead of substituting another image.
+
+Place the game title:
+
+GODZILLA VS GODZILLA
+
+Provide exactly three main dashboard buttons:
+
+1. PLAY
+2. SETTINGS
+3. CREDITS
+
+### PLAY
+
+Starts a fresh run and plays the opening cinematic.
+
+### SETTINGS
+
+Opens the settings screen.
+
+Include:
+- Automatic/manual transmission selection.
+- Steering sensitivity.
+- HUD size.
+- HUD opacity.
+- Other essential gameplay settings.
+
+### CREDITS
+
+Opens a separate credits screen.
+
+Keep the credits content editable so the developer can add names, contributors, and acknowledgements later.
+
+Do not invent real contributors.
+
+The dashboard must be clean, cinematic, and optimised for mobile landscape screens.
+
+---
+
+# 17. SETTINGS
+
+Build a functional settings screen.
+
+Include:
+- Automatic transmission.
+- Manual transmission.
+- Steering sensitivity.
+- HUD size.
+- HUD opacity.
+- Sound settings.
+- Music settings.
+
+Settings must actually affect gameplay.
+
+Provide a clear way to return to the dashboard.
+
+Do not add unnecessary menu options.
+
+---
+
+# 18. GAME PROGRESSION AND ROGUELIKE STRUCTURE
+
+The game uses a roguelike run structure.
+
+The player's objective is to defeat Godzilla.
+
+The run continues while the R32 has health remaining.
+
+When the R32 reaches 0 HP:
+- The current run ends.
+- The vehicle is destroyed.
+- The game transitions to the game-over sequence.
+- The player cannot continue that destroyed run.
+- Starting again begins from the opening cinematic.
+
+Repair stations can restore health before destruction.
+
+They cannot revive a destroyed vehicle.
+
+Do not introduce checkpoints that allow the player to bypass the opening sequence after death.
+
+The final death animation is deliberately not specified in this prompt. Leave that sequence modular and ready for a later design decision.
+
+---
+
+# 19. SOUND DESIGN
+
+Use appropriate sound effects throughout the game.
+
+Required sound categories include:
+
+Vehicle:
+- R32 engine start.
+- RB26DETT engine idle.
+- Acceleration.
+- Gear changes.
+- Braking.
+- Tyre squeal.
+- Drift sounds.
+- Exhaust.
+- Collisions.
+- Damage sounds.
+
+Godzilla:
+- Roars.
+- Footsteps.
+- Atomic breath charging.
+- Atomic breath firing.
+- Tail impacts.
+- Stomps.
+- Destruction.
+
+Weapons:
+- Central gun firing.
+- Minigun barrel rotation and firing.
+- Rocket launches.
+- Grenade launches.
+- Missile launches.
+- Missile explosions.
+- Landmine deployment.
+- Landmine explosions.
+- Oil deployment.
+- Reloading and refilling sounds.
+
+Environment:
+- Rain.
+- Thunder.
+- Lightning.
+- Airport ambience.
+- Aircraft ambience.
+
+Sound effects should correspond to actual gameplay events.
+
+Do not play firing sounds when a weapon has not fired.
+
+Provide independent sound and music volume settings.
+
+---
+
+# 20. TECHNICAL ARCHITECTURE AND IMPLEMENTATION
+
+Build the project from scratch with a clean, modular structure.
+
+Separate the systems into logical modules:
+
+- Main menu.
+- Settings.
+- Credits.
+- Opening cinematic.
+- Game engine.
+- Rendering.
+- Airport environment.
+- Vehicle physics.
+- Vehicle damage.
+- Camera system.
+- Mobile controls.
+- HUD.
+- Godzilla AI.
+- Godzilla combat.
+- Weapon systems.
+- Projectile systems.
+- Collision detection.
+- Health management.
+- Audio.
+- Game progression.
+- Game-over sequence.
+
+### Technical requirements
+
+1. Use a stable game loop.
+2. Separate rendering from gameplay logic.
+3. Use delta-time-based movement and physics.
+4. Avoid frame-rate-dependent damage and cooldowns.
+5. Implement collision detection between the car, environment, Godzilla, weapons, and projectiles.
+6. Ensure weapon cooldowns are independent.
+7. Ensure health calculations are accurate.
+8. Prevent repeated activation exploits.
+9. Handle multitouch correctly.
+10. Ensure mobile landscape responsiveness.
+11. Prevent webpage scrolling during gameplay.
+12. Provide fullscreen support where supported by the browser.
+13. Handle resizing and orientation changes.
+14. Optimise assets and effects for mobile performance.
+15. Avoid unnecessary memory allocation during gameplay.
+16. Ensure the game can pause and resume safely.
+17. Ensure all buttons perform their actual advertised functions.
+
+Use an appropriate rendering technology for the project, choosing a reliable solution compatible with Google AI Studio's development environment.
+
+Do not introduce paid APIs or services as mandatory game dependencies.
+
+The game should run locally in the browser without requiring an external AI service during gameplay.
+
+Do not make essential game mechanics depend on an online LLM.
+
+---
+
+# 21. ASSET MANAGEMENT
+
+Organise all game assets properly.
+
+Create clear asset categories for:
+
+- R32 vehicle.
+- Vehicle interior.
+- Vehicle damage.
+- Wheels and tyres.
+- Weapon systems.
+- Projectiles.
+- Godzilla.
+- Godzilla attacks.
+- Airport environment.
+- Aircraft.
+- Buildings.
+- Weather.
+- Explosions.
+- Cinematics.
+- Sound effects.
+- Music.
+- HUD.
+
+Use consistent naming conventions.
+
+Do not repeatedly generate duplicate assets.
+
+Where a sprite sheet is used, ensure that its frames are correctly mapped and animations are smooth.
+
+Do not stretch assets incorrectly.
+
+Maintain the correct proportions of the R32 and Godzilla.
+
+---
+
+# 22. TESTING AND QUALITY ASSURANCE
+
+Do not declare the game complete simply because the main screen renders.
+
+Test the actual gameplay.
+
+Verify:
+
+### Vehicle
+- Steering works.
+- Accelerator works.
+- Brake works.
+- Automatic transmission works.
+- Manual transmission works.
+- Gear shifting works.
+- Reverse works.
+- Drifting works.
+- Handbrake works.
+- Maximum speed is 240 km/h.
+- Vehicle damage works.
+
+### Godzilla
+- Godzilla moves freely.
+- Detection works.
+- Chasing works.
+- Losing track works.
+- Atomic breath works.
+- Beam damage is 20 HP per second of contact.
+- Tail attacks work.
+- Stomps work.
+- Health phases change at the correct thresholds.
+
+### Weapons
+- All six weapon systems work.
+- Ammunition counts are correct.
+- Deployment animations work.
+- Projectiles travel correctly.
+- Explosions work.
+- Cooldowns start immediately after use.
+- Reloading and refilling indicators work.
+- Out-of-range restrictions work where specified.
+- Landmines and oil spill are not range-restricted.
+
+### Menus
+- PLAY works.
+- SETTINGS works.
+- CREDITS works.
+- Transmission selection works.
+- Settings affect gameplay.
+
+### Game progression
+- Godzilla can be defeated.
+- The player can be defeated.
+- Vehicle destruction ends the run.
+- Restarting begins from the opening cinematic.
+
+### Mobile
+- Landscape layout works.
+- Steering wheel works with touch.
+- Both pedals work.
+- Multitouch works.
+- HUD does not obstruct the gameplay excessively.
+- No webpage-style scrolling occurs.
+- Fullscreen works where supported.
+
+Fix errors rather than hiding them.
+
+Do not claim a feature is working if it has only been visually represented.
+
+---
+
+# 23. DEVELOPMENT PRIORITIES
+
+Follow this implementation order:
+
+1. Project foundation and game architecture.
+2. Main dashboard with the uploaded R32 photograph.
+3. Basic airport environment.
+4. R32 vehicle and driving physics.
+5. Mobile controls and HUD.
+6. Godzilla character and movement.
+7. Godzilla AI and attacks.
+8. Vehicle health and damage.
+9. Six weapon systems.
+10. Weather and environmental effects.
+11. Opening cinematic.
+12. Settings and credits.
+13. Game progression and game-over flow.
+14. Performance optimisation.
+15. Complete gameplay testing.
+
+Do not sacrifice the underlying game functionality to prioritise visual effects.
+
+If the project is too large to implement reliably in one generation, complete it in the above stages. Preserve all previously implemented systems and files between stages.
+
+Do not remove, replace, or simplify a working system without a clear technical reason.
+
+Do not silently change the game design or invent major gameplay mechanics.
+
+If a requirement cannot be implemented as specified, explain the limitation and propose the closest technically valid implementation rather than pretending it has been completed.
+
+## FINAL OBJECTIVE
+
+Deliver a fully playable, mobile-first game called:
+
+# GODZILLA VS GODZILLA
+
+The player drives a Nissan Skyline GT-R R32 with a maximum speed of 240 km/h, performs aggressive drifts, deploys six different weapon systems, and fights the 2019 Legendary Godzilla across a destructible, stormy airport.
+
+The final result must be a real game with working systems, not a collection of attractive screens.
+
+Every major design decision in this document must be respected.
