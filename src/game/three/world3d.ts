@@ -1,22 +1,37 @@
 import * as THREE from 'three';
-import { WORLD_HEIGHT, WORLD_WIDTH, type AirportWorld } from '../airport';
+import {
+  BEAVER_AIRPORT_CENTER,
+  BEAVER_SLOT_SIZE,
+  INTL_AIRPORT_CENTER,
+  INTL_SLOT_SIZE,
+  PLAYABLE_BOUNDS,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+  type AirportWorld,
+} from '../airport';
 import type { AirportBuilding, AirportRamp } from '../types';
 import {
+  buildBeaverAssetCatalog,
   instantiateBeaverAirport,
+  instantiateBeaverAsset,
   instantiateCessna,
   instantiateInternationalAirport,
 } from './assetLoader';
 import type { GameMaterialLibrary } from './materials';
 import { buildAircraftModel, buildPropModel, WORLD_SCALE } from './models';
+import { AirportTerrainCollider } from './terrainCollider';
 
 export interface WorldExtraAssets {
   intlAirportTemplate: THREE.Group;
   beaverAirportTemplate: THREE.Group;
+  beaverAssetsTemplate?: THREE.Group;
   cessnaTemplate: THREE.Group;
 }
 
 export interface World3DRig {
   root: THREE.Group;
+  mountainBorderGroup: THREE.Group;
+  collider: AirportTerrainCollider | null;
   buildingMeshes: Map<string, { intact: THREE.Group; rubble: THREE.Group; baseHeight: number }>;
   aircraftMeshes: Map<string, THREE.Group>;
   propMeshes: Map<string, THREE.Group>;
@@ -25,6 +40,351 @@ export interface World3DRig {
   radarDishes: THREE.Object3D[];
   beaconLights: THREE.Mesh[];
   update: (world: AirportWorld, timeSec: number) => void;
+}
+
+// Deterministic pseudo-noise helper for organic cliff ridges (zero runtime flicker!)
+function fbmRidge(t: number, seed: number): number {
+  return (
+    Math.sin(t * 2.0 + seed) * 0.42 +
+    Math.sin(t * 5.0 + seed * 1.73) * 0.28 +
+    Math.cos(t * 11.0 - seed * 0.91) * 0.18 +
+    Math.sin(t * 23.0 + seed * 2.41) * 0.12
+  );
+}
+
+/**
+ * Builds the continuous 360° contoured mountain range sealing ALL open endpoints
+ * of both airports (including Beaver County's north canyon mouth & south cliff edge).
+ * Isolated cleanly in its own THREE.Group so a custom mountain GLB model can swap/augment it later.
+ */
+function buildMountainBorder(mats: GameMaterialLibrary): {
+  group: THREE.Group;
+  beacons: THREE.Mesh[];
+} {
+  const s = WORLD_SCALE;
+  const group = new THREE.Group();
+  group.name = 'mountain_border_group';
+  const beacons: THREE.Mesh[] = [];
+
+  const b = PLAYABLE_BOUNDS;
+  const minX = b.westMinX * s - 6;      // ~58 m
+  const splitX = b.splitX * s;          // ~1375 m
+  const maxX = b.eastMaxX * s + 10;     // ~2032 m
+  const wMinZ = b.westMinY * s - 6;     // ~126 m
+  const wMaxZ = b.westMaxY * s + 6;     // ~1120 m
+  const eMinZ = b.eastMinY * s - 6;     // ~170 m
+  const eMaxZ = b.eastMaxY * s + 6;     // ~1040 m
+
+  // Closed clockwise polygon hugging the exact contoured outer edge of BOTH joined airports
+  const anchorPts: Array<[number, number]> = [
+    [minX, wMinZ],
+    [splitX - 65, wMinZ],
+    [splitX + 12, eMinZ],
+    [maxX, eMinZ],
+    [maxX, eMaxZ],
+    [splitX + 12, eMaxZ],
+    [splitX - 65, wMaxZ],
+    [minX, wMaxZ],
+  ];
+
+  // Subdivide polygon edges into dense uniform perimeter stations with smooth outward normals
+  const stations: Array<{ x: number; z: number; nx: number; nz: number; u: number }> = [];
+  const stepLen = 28; // ~28 m between mountain stations = crisp rocky silhouette
+  let accumU = 0;
+
+  for (let i = 0; i < anchorPts.length; i++) {
+    const [x0, z0] = anchorPts[i];
+    const [x1, z1] = anchorPts[(i + 1) % anchorPts.length];
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const len = Math.hypot(dx, dz);
+    const segs = Math.max(4, Math.round(len / stepLen));
+    // Clockwise in XZ (+X right, +Z down): outward normal is (dz/len, -dx/len)
+    const nx = dz / len;
+    const nz = -dx / len;
+    for (let k = 0; k < segs; k++) {
+      const f = k / segs;
+      stations.push({
+        x: x0 + dx * f,
+        z: z0 + dz * f,
+        nx,
+        nz,
+        u: accumU + len * f,
+      });
+    }
+    accumU += len;
+  }
+
+  // Smooth outward normals around corners so cliff walls wrap seamlessly with zero creases/tears
+  const N = stations.length;
+  const smoothNx = new Float32Array(N);
+  const smoothNz = new Float32Array(N);
+  const win = 3;
+  for (let i = 0; i < N; i++) {
+    let sx = 0;
+    let sz = 0;
+    for (let o = -win; o <= win; o++) {
+      const st = stations[(i + o + N) % N];
+      sx += st.nx;
+      sz += st.nz;
+    }
+    const l = Math.max(1e-4, Math.hypot(sx, sz));
+    smoothNx[i] = sx / l;
+    smoothNz[i] = sz / l;
+  }
+
+  // 7 radial height-profile rows from deep sunken inner toe -> soaring ridges -> sunken outer floor
+  const profile = [
+    { off: -8, baseY: -22, ampY: 0, v: 0.0 },    // buried deep under river/tarmac (ZERO gaps!)
+    { off: 8, baseY: 8, ampY: 6, v: 0.16 },      // jagged cliff toe at border edge
+    { off: 44, baseY: 46, ampY: 22, v: 0.34 },   // steep solid rock wall blocking exit
+    { off: 108, baseY: 92, ampY: 38, v: 0.54 },  // mid slope strata
+    { off: 196, baseY: 138, ampY: 56, v: 0.72 }, // main dramatic jagged skyline ridge
+    { off: 325, baseY: 98, ampY: 40, v: 0.88 },  // secondary outer massif
+    { off: 510, baseY: -24, ampY: 0, v: 1.0 },   // buried smoothly past fog horizon
+  ];
+  const R = profile.length;
+
+  const positions = new Float32Array(N * R * 3);
+  const uvs = new Float32Array(N * R * 2);
+  const colors = new Float32Array(N * R * 3);
+  const indices: number[] = [];
+
+  const cBase = new THREE.Color(0x1e2830);
+  const cMid = new THREE.Color(0x4b5664);
+  const cMoss = new THREE.Color(0x3a4d41);
+  const cPeak = new THREE.Color(0x7c8ea4);
+  const cTmp = new THREE.Color();
+
+  for (let i = 0; i < N; i++) {
+    const st = stations[i];
+    const nx = smoothNx[i];
+    const nz = smoothNz[i];
+    const theta = (i / N) * Math.PI * 2;
+    const ridge1 = fbmRidge(theta * 3.0, 0.7);
+    const ridge2 = fbmRidge(theta * 6.0, 2.3);
+    const peakBoost = Math.pow(0.5 + 0.5 * Math.sin(theta * 14.0 + ridge1 * 2.2), 1.4);
+
+    for (let r = 0; r < R; r++) {
+      const pf = profile[r];
+      const cragOff = r === 0 || r === R - 1 ? 0 : ridge2 * (8 + r * 5.5);
+      const dist = pf.off + cragOff;
+      const vx = st.x + nx * dist;
+      const vz = st.z + nz * dist;
+
+      let vy = pf.baseY + (ridge1 * 0.65 + ridge2 * 0.35) * pf.ampY;
+      if (r === 4) vy += peakBoost * 46;
+      if (r === 3) vy += peakBoost * 22;
+      if (r === 2) vy += Math.max(0, ridge1) * 16;
+
+      const idx = i * R + r;
+      positions[idx * 3] = vx;
+      positions[idx * 3 + 1] = vy;
+      positions[idx * 3 + 2] = vz;
+
+      uvs[idx * 2] = st.u / 340;
+      uvs[idx * 2 + 1] = pf.v * 2.2;
+
+      // Height & noise driven natural rock tinting
+      if (vy < 4) {
+        cTmp.copy(cBase);
+      } else if (vy < 46) {
+        const t = (vy - 4) / 42;
+        cTmp.copy(cBase).lerp(ridge2 > 0.15 ? cMoss : cMid, t);
+      } else if (vy < 112) {
+        const t = (vy - 46) / 66;
+        cTmp.copy(cMid).lerp(cPeak, t * 0.65);
+      } else {
+        const t = Math.min(1, (vy - 112) / 70);
+        cTmp.copy(cMid).lerp(cPeak, 0.65 + t * 0.35);
+      }
+      colors[idx * 3] = cTmp.r;
+      colors[idx * 3 + 1] = cTmp.g;
+      colors[idx * 3 + 2] = cTmp.b;
+    }
+  }
+
+  for (let i = 0; i < N; i++) {
+    const iNext = (i + 1) % N;
+    for (let r = 0; r < R - 1; r++) {
+      const a = i * R + r;
+      const b0 = iNext * R + r;
+      const c = iNext * R + (r + 1);
+      const d = i * R + (r + 1);
+      indices.push(a, b0, c, a, c, d);
+    }
+  }
+
+  const ringGeo = new THREE.BufferGeometry();
+  ringGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  ringGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  ringGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  ringGeo.setIndex(indices);
+  ringGeo.computeVertexNormals();
+
+  const ringMesh = new THREE.Mesh(ringGeo, mats.mountainRock);
+  ringMesh.receiveShadow = true;
+  group.add(ringMesh);
+
+  // Additional craggy faceted basalt cliff buttresses directly plugging Beaver County's north canyon mouth
+  // and side corners so zero white/open endpoint seam is ever visible!
+  const buttressMat = mats.mountainRock;
+  const rawRock = new THREE.DodecahedronGeometry(1, 2);
+  const posAttr = rawRock.attributes.position as THREE.BufferAttribute;
+  for (let vi = 0; vi < posAttr.count; vi++) {
+    let x = posAttr.getX(vi);
+    let y = posAttr.getY(vi);
+    let z = posAttr.getZ(vi);
+    const n = fbmRidge(x * 3.1 + z * 2.7, 1.4) * 0.24 + Math.cos(y * 5.2 + x * 4.1) * 0.12;
+    const taper = y > 0 ? Math.max(0.28, 1.0 - y * 0.58) : 1.15;
+    x *= taper * (1 + n);
+    z *= taper * (1 + n);
+    y = y > 0 ? y * (1.2 + Math.abs(n) * 0.5) : y * 0.72;
+    posAttr.setXYZ(vi, x, y, z);
+  }
+  const rockBaseGeo = rawRock.toNonIndexed();
+  rawRock.dispose();
+  rockBaseGeo.computeVertexNormals();
+  // Pre-bake neutral height-graded vertex color attribute so vertexColors: true material renders cleanly
+  const rPos = rockBaseGeo.attributes.position as THREE.BufferAttribute;
+  const rCol = new Float32Array(rPos.count * 3);
+  for (let vi = 0; vi < rPos.count; vi++) {
+    const h = Math.max(0, Math.min(1, (rPos.getY(vi) + 0.72) / 2.0));
+    cTmp.copy(cBase).lerp(cMid, h).lerp(cPeak, h * h * 0.45);
+    rCol[vi * 3] = cTmp.r;
+    rCol[vi * 3 + 1] = cTmp.g;
+    rCol[vi * 3 + 2] = cTmp.b;
+  }
+  rockBaseGeo.setAttribute('color', new THREE.BufferAttribute(rCol, 3));
+  const buttressSpots: Array<[number, number, number, number, number, number]> = [
+    // Beaver north canyon & waterfall mouth seal (X: 1365..2045, Z: 145..170)
+    [1410, 14, 152, 46, 38, 34],
+    [1490, 18, 152, 54, 44, 34],
+    [1575, 16, 154, 48, 42, 32],
+    [1725, 18, 154, 52, 46, 34],
+    [1825, 22, 152, 58, 48, 36],
+    [1925, 20, 154, 56, 46, 36],
+    [2015, 22, 164, 56, 50, 42],
+    // Beaver south edge cliff seal (Z ≈ 1044..1068)
+    [1415, 14, 1054, 52, 38, 36],
+    [1520, 18, 1058, 60, 44, 38],
+    [1640, 16, 1058, 62, 44, 38],
+    [1765, 20, 1056, 62, 48, 38],
+    [1890, 18, 1056, 58, 44, 38],
+    [2005, 22, 1048, 56, 50, 42],
+    // Transition shoulders where West Central joins East Beaver
+    [1362, 14, 134, 42, 34, 34],
+    [1362, 14, 1078, 44, 34, 36],
+  ];
+  const buttressInst = new THREE.InstancedMesh(rockBaseGeo, buttressMat, buttressSpots.length);
+  const bDummy = new THREE.Object3D();
+  buttressSpots.forEach(([bx, by, bz, sx, sy, sz], i) => {
+    bDummy.position.set(bx, by, bz);
+    bDummy.scale.set(sx, sy, sz);
+    bDummy.rotation.set(i * 0.21, i * 1.13, i * 0.17);
+    bDummy.updateMatrix();
+    buttressInst.setMatrixAt(i, bDummy.matrix);
+  });
+  buttressInst.instanceMatrix.needsUpdate = true;
+  buttressInst.computeBoundingSphere();
+  group.add(buttressInst);
+
+  // Subtle distant outer mountain peaks rising behind the coastal wall for epic atmospheric depth
+  const peakInst = new THREE.InstancedMesh(rockBaseGeo, buttressMat, 30);
+  for (let i = 0; i < 30; i++) {
+    const a = (i / 30) * Math.PI * 2;
+    const rx = 1480 + (i % 3) * 185;
+    const rz = 940 + (i % 3) * 140;
+    bDummy.position.set(
+      (WORLD_WIDTH * s) / 2 + Math.cos(a) * rx,
+      46 + (i % 4) * 18,
+      (WORLD_HEIGHT * s) / 2 + Math.sin(a) * rz
+    );
+    bDummy.scale.set(170 + (i % 4) * 35, 110 + (i % 3) * 42, 130 + (i % 2) * 35);
+    bDummy.rotation.set(0.12, i * 0.85, 0.08);
+    bDummy.updateMatrix();
+    peakInst.setMatrixAt(i, bDummy.matrix);
+  }
+  peakInst.instanceMatrix.needsUpdate = true;
+  peakInst.computeBoundingSphere();
+  group.add(peakInst);
+
+  // Aviation red obstruction beacons marking ridge portals
+  const beaconGeo = new THREE.SphereGeometry(0.95, 8, 8);
+  const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff2b2b });
+  const ridgeBeaconCoords: Array<[number, number, number]> = [
+    [1272, 24, wMinZ + 4],
+    [1272, 24, wMaxZ - 4],
+    [1640, 22, eMinZ + 4],
+    [1362, 50, 134],
+    [1362, 50, 1078],
+    [2015, 74, 164],
+  ];
+  for (const [bx, by, bz] of ridgeBeaconCoords) {
+    const m = new THREE.Mesh(beaconGeo, beaconMat);
+    m.position.set(bx, by, bz);
+    group.add(m);
+    beacons.push(m);
+  }
+
+  return { group, beacons };
+}
+
+/**
+ * Detailed highway tunnel portal & road-closed barrier structure plugging open road endpoints.
+ */
+function buildTunnelPortal(
+  width: number,
+  mats: GameMaterialLibrary
+): { group: THREE.Group; amberLights: THREE.Mesh[] } {
+  const group = new THREE.Group();
+  const amberLights: THREE.Mesh[] = [];
+  const wallH = 18;
+  const openW = Math.max(18, width * 0.62);
+  const sideW = (width - openW) * 0.5 + 10;
+
+  // Heavy deep concrete wing retaining walls anchored well below the river floor (-18m)
+  const totalH = wallH + 18;
+  const leftWall = new THREE.Mesh(new THREE.BoxGeometry(sideW, totalH, 12), mats.tunnelConcrete);
+  leftWall.position.set(-openW * 0.5 - sideW * 0.5, totalH * 0.5 - 18, 0);
+  const rightWall = leftWall.clone();
+  rightWall.position.x = -leftWall.position.x;
+
+  // Top lintel & cornice beam over tunnel opening
+  const header = new THREE.Mesh(new THREE.BoxGeometry(width + 20, 7.5, 13), mats.tunnelConcrete);
+  header.position.set(0, wallH - 2.2, 0.5);
+  const coping = new THREE.Mesh(new THREE.BoxGeometry(width + 24, 1.4, 14.5), mats.towerConcrete);
+  coping.position.set(0, wallH + 2.1, 0.5);
+
+  // Dark recessed tunnel void plane so the road continues convincingly into the mountain
+  const voidMat = new THREE.MeshBasicMaterial({ color: 0x05080d });
+  const voidBox = new THREE.Mesh(new THREE.BoxGeometry(openW, wallH - 5.5, 10), voidMat);
+  voidBox.position.set(0, (wallH - 5.5) * 0.5, -3.5);
+
+  // Overhead highway steel gantry bar with amber warning lamps
+  const gantry = new THREE.Mesh(new THREE.BoxGeometry(openW + 2, 1.2, 0.9), mats.steelDark);
+  gantry.position.set(0, 10.6, 7.2);
+  const amberMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+  const lampGeo = new THREE.SphereGeometry(0.65, 8, 8);
+  for (let i = -2; i <= 2; i++) {
+    const lamp = new THREE.Mesh(lampGeo, amberMat);
+    lamp.position.set(i * (openW * 0.18), 10.6, 7.8);
+    group.add(lamp);
+    amberLights.push(lamp);
+  }
+
+  // Row of chevron concrete Jersey barriers closing the tunnel mouth safely
+  const bCount = Math.max(4, Math.floor(openW / 5.4));
+  const bGeo = new THREE.BoxGeometry(4.6, 1.9, 1.15);
+  for (let i = 0; i < bCount; i++) {
+    const bx = -openW * 0.5 + (i + 0.5) * (openW / bCount);
+    const bar = new THREE.Mesh(bGeo, mats.hazardBarrier);
+    bar.position.set(bx, 0.95, 8.8);
+    group.add(bar);
+  }
+
+  group.add(leftWall, rightWall, header, coping, voidBox, gantry);
+  return { group, amberLights };
 }
 
 function createRampWedge(r: AirportRamp, mats: GameMaterialLibrary): THREE.Mesh {
@@ -297,30 +657,120 @@ export function buildWorld3D(
   const s = WORLD_SCALE;
   const root = new THREE.Group();
 
-  const outerGround = new THREE.Mesh(new THREE.PlaneGeometry(3800, 3800), mats.groundGrass);
-  outerGround.rotation.x = -Math.PI / 2;
-  outerGround.position.set((WORLD_WIDTH * s) / 2, -0.18, (WORLD_HEIGHT * s) / 2);
-  outerGround.receiveShadow = true;
-  root.add(outerGround);
-
-  const tarmacBase = new THREE.Mesh(
-    new THREE.PlaneGeometry(WORLD_WIDTH * s, WORLD_HEIGHT * s),
-    new THREE.MeshStandardMaterial({ color: 0x101720, roughness: 0.9, metalness: 0.05 })
+  // Deep coastal seabed floor placed below Beaver County's real river valley (-17.5m)
+  const seabed = new THREE.Mesh(
+    new THREE.PlaneGeometry(9200, 9200),
+    mats.coastalGround
   );
-  tarmacBase.rotation.x = -Math.PI / 2;
-  tarmacBase.position.set((WORLD_WIDTH * s) / 2, 0, (WORLD_HEIGHT * s) / 2);
-  tarmacBase.receiveShadow = true;
-  root.add(tarmacBase);
+  seabed.rotation.x = -Math.PI / 2;
+  seabed.position.set((WORLD_WIDTH * s) / 2, -17.5, (WORLD_HEIGHT * s) / 2);
+  seabed.receiveShadow = true;
+  root.add(seabed);
 
+  // Shimmering animated storm water surrounding the coastal airport complex and filling Beaver's river!
+  const stormWater = new THREE.Mesh(
+    new THREE.PlaneGeometry(9200, 9200),
+    mats.stormWater
+  );
+  stormWater.rotation.x = -Math.PI / 2;
+  stormWater.position.set((WORLD_WIDTH * s) / 2, -12.6, (WORLD_HEIGHT * s) / 2);
+  stormWater.receiveShadow = true;
+  root.add(stormWater);
+
+  // Solid deep retaining embankment foundation beneath the central connector corridor & plazas
+  // (extends down to y = -18m so ZERO floating tarmac edges can ever appear from any camera angle!)
+  const connectorEmbankment = new THREE.Mesh(
+    new THREE.BoxGeometry(430, 18.0, 1020),
+    [
+      mats.tunnelConcrete,
+      mats.tunnelConcrete,
+      mats.asphaltWet,
+      mats.tunnelConcrete,
+      mats.tunnelConcrete,
+      mats.tunnelConcrete,
+    ]
+  );
+  connectorEmbankment.position.set(1175, -9.08, 622);
+  connectorEmbankment.receiveShadow = true;
+  root.add(connectorEmbankment);
+
+  // Build extracted Beaver County 3D model catalog (27 real models from 355KB GLB!)
+  const beaverCatalog = extraAssets?.beaverAssetsTemplate
+    ? buildBeaverAssetCatalog(extraAssets.beaverAssetsTemplate)
+    : null;
+
+  // === INTEGRATED 1:1 HUMAN-SCALE DUAL-AIRPORT COMPLEX ===
+  const colliderRoots: THREE.Object3D[] = [];
   if (extraAssets?.intlAirportTemplate) {
-    const intl = instantiateInternationalAirport(extraAssets.intlAirportTemplate, 390);
-    intl.position.set(228, 0, 92);
-    root.add(intl);
+    const intl = instantiateInternationalAirport(
+      extraAssets.intlAirportTemplate,
+      INTL_SLOT_SIZE.maxX,
+      INTL_SLOT_SIZE.maxZ
+    );
+    intl.group.position.set(INTL_AIRPORT_CENTER.x * s, 0, INTL_AIRPORT_CENTER.y * s);
+    root.add(intl.group);
+    colliderRoots.push(intl.group);
   }
   if (extraAssets?.beaverAirportTemplate) {
-    const beaver = instantiateBeaverAirport(extraAssets.beaverAirportTemplate, 4.5);
-    beaver.position.set(655, 0, 100);
-    root.add(beaver);
+    const beaver = instantiateBeaverAirport(
+      extraAssets.beaverAirportTemplate,
+      BEAVER_SLOT_SIZE.maxX,
+      BEAVER_SLOT_SIZE.maxZ,
+      { map: mats.mountainRockTex, bumpMap: mats.mountainRockBump }
+    );
+    beaver.group.position.set(BEAVER_AIRPORT_CENTER.x * s, 0, BEAVER_AIRPORT_CENTER.y * s);
+    root.add(beaver.group);
+    colliderRoots.push(beaver.group);
+  }
+
+  // Bake real 3D mesh heightfield (slopes, highway uplifts, bridges, hills) + solid wall collider!
+  const collider = colliderRoots.length > 0 ? new AirportTerrainCollider(colliderRoots) : null;
+
+  // === Elevated Inter-Airport Monorail Bridge linking BOTH 1:1 Real 3D Airports ===
+  let monorailShuttle: THREE.Group | null = null;
+  const railZ = 185; // spans the north approach across both real airports
+  const railY = 20.0;
+  const railCenterX = 1272;
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(920, 1.5, 3.8), mats.terminalConcrete);
+  beam.position.set(railCenterX, railY - 0.75, railZ);
+  beam.receiveShadow = true;
+  beam.castShadow = true;
+  root.add(beam);
+  const railEdgeMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  const railLine = new THREE.Mesh(new THREE.BoxGeometry(920, 0.35, 0.45), railEdgeMat);
+  railLine.position.set(railCenterX, railY - 0.1, railZ + 1.95);
+  root.add(railLine);
+  const railLineN = railLine.clone();
+  railLineN.position.z = railZ - 1.95;
+  root.add(railLineN);
+  const pillarGeo = new THREE.CylinderGeometry(1.25, 1.5, railY - 0.8, 8);
+  for (let px = 840; px <= 1700; px += 86) {
+    if (px > 1230 && px < 1315) continue; // Keep central Connector Highway 100% clear!
+    const p = new THREE.Mesh(pillarGeo, mats.towerConcrete);
+    p.position.set(px, (railY - 0.8) / 2, railZ);
+    p.castShadow = true;
+    root.add(p);
+  }
+  if (beaverCatalog) {
+    const train = new THREE.Group();
+    const eng = instantiateBeaverAsset(beaverCatalog, 'monorail_engine', 4.4, 'height', { castShadow: true });
+    const car1 = instantiateBeaverAsset(beaverCatalog, 'monorail_car', 4.4, 'height', { castShadow: true });
+    const car2 = instantiateBeaverAsset(beaverCatalog, 'monorail_car', 4.4, 'height', { castShadow: true });
+    if (eng) {
+      eng.position.set(14.5, railY, 0);
+      train.add(eng);
+    }
+    if (car1) {
+      car1.position.set(0, railY, 0);
+      train.add(car1);
+    }
+    if (car2) {
+      car2.position.set(-14.5, railY, 0);
+      train.add(car2);
+    }
+    train.position.set(railCenterX, 0, railZ);
+    root.add(train);
+    monorailShuttle = train;
   }
 
   // === Painted & Wet Textured Airport Zones (staggered Y to prevent Z-fighting!) ===
@@ -373,30 +823,152 @@ export function buildWorld3D(
     root.add(createRampWedge(r, mats));
   }
 
+  // === Full Real-GLB Aircraft Fleet (Boeing 747, Learjet, Helicopter, Cessna!) ===
   const aircraftMeshes = new Map<string, THREE.Group>();
   for (const ac of world.aircraft) {
-    const m =
-      ac.kind === 'CESSNA' && extraAssets?.cessnaTemplate
-        ? instantiateCessna(extraAssets.cessnaTemplate)
-        : buildAircraftModel(ac, mats);
+    let m: THREE.Group | null = null;
+    if (ac.kind === 'CESSNA' && extraAssets?.cessnaTemplate) {
+      m = instantiateCessna(extraAssets.cessnaTemplate);
+    } else if (ac.kind === 'PASSENGER_JET' && beaverCatalog) {
+      m = instantiateBeaverAsset(beaverCatalog, 'boeing_747', 52, 'lengthX', { rotY: Math.PI / 2 });
+    } else if ((ac.kind === 'PRIVATE_JET_1' || ac.kind === 'PRIVATE_JET_2') && beaverCatalog) {
+      m = instantiateBeaverAsset(beaverCatalog, 'learjet', 16.5, 'lengthX', { rotY: Math.PI / 2 });
+    } else if (ac.kind === 'HELICOPTER' && beaverCatalog) {
+      m = instantiateBeaverAsset(beaverCatalog, 'helicopter', 14.0, 'lengthX', { rotY: Math.PI / 2 });
+    }
+    if (!m) m = buildAircraftModel(ac, mats);
     m.position.set(ac.x * s, 0, ac.y * s);
     m.rotation.y = -ac.angle;
     root.add(m);
     aircraftMeshes.set(ac.id, m);
   }
 
-  // === Ground Support Equipment & Destructible Props ===
+  // === Ground Support Equipment & Extracted Beaver County 3D Airport Props ===
   const propMeshes = new Map<string, THREE.Group>();
+  const rotatingPropRadars: THREE.Object3D[] = [];
   for (const p of world.props) {
-    const m = buildPropModel(p, mats);
+    let m: THREE.Group | null = null;
+    if (beaverCatalog) {
+      const idx = parseInt(p.id.replace(/\D+/g, ''), 10) || 0;
+      switch (p.kind) {
+        case 'STAIRS':
+          m = instantiateBeaverAsset(beaverCatalog, 'mobile_stairs', 5.2, 'height');
+          break;
+        case 'RADAR':
+          m = instantiateBeaverAsset(beaverCatalog, 'radar_dish', 9.5, 'height');
+          if (m) rotatingPropRadars.push(m);
+          break;
+        case 'ANTENNA':
+          m = instantiateBeaverAsset(beaverCatalog, 'antenna', 16.5, 'height');
+          break;
+        case 'HUT':
+          m = instantiateBeaverAsset(
+            beaverCatalog,
+            idx % 2 === 0 ? 'hut_ops' : 'hut_security',
+            6.5,
+            'height'
+          );
+          break;
+        case 'JETWASH':
+          m = instantiateBeaverAsset(beaverCatalog, 'jetwash', 16.0, 'maxSpan');
+          break;
+        case 'DEFLECTOR':
+          m = instantiateBeaverAsset(beaverCatalog, 'deflector', 4.6, 'height');
+          break;
+        case 'GATE':
+          m = instantiateBeaverAsset(beaverCatalog, 'barrier_gate', 8.2, 'maxSpan');
+          break;
+        case 'BARRIER':
+          m = instantiateBeaverAsset(beaverCatalog, 'barrier', 4.2, 'maxSpan');
+          break;
+        case 'OIL_DRUM':
+          m = instantiateBeaverAsset(
+            beaverCatalog,
+            idx % 3 === 0 ? 'oil_drum_green' : idx % 3 === 1 ? 'oil_drum_yellow' : 'oil_drum_silver',
+            1.65,
+            'height'
+          );
+          break;
+        case 'CRATE':
+          m = instantiateBeaverAsset(
+            beaverCatalog,
+            idx % 2 === 0 ? 'crate_wood' : 'crate_ammo',
+            2.1,
+            'height'
+          );
+          break;
+        case 'LUGGAGE':
+          m = instantiateBeaverAsset(
+            beaverCatalog,
+            idx % 2 === 0 ? 'luggage_1' : 'luggage_2',
+            1.5,
+            'height'
+          );
+          break;
+        case 'TROLLEY':
+          m = instantiateBeaverAsset(beaverCatalog, 'trolley', 2.2, 'height');
+          break;
+        case 'ADBOARD':
+          m = instantiateBeaverAsset(beaverCatalog, 'adboard', 5.8, 'height');
+          break;
+        case 'PALM_TREE':
+          m = instantiateBeaverAsset(beaverCatalog, 'palm_tree', 13.5, 'height', {
+            alphaTest: true,
+            castShadow: false,
+          });
+          break;
+        case 'SHRUB':
+          m = instantiateBeaverAsset(beaverCatalog, 'shrub', 3.4, 'height', {
+            alphaTest: true,
+            castShadow: false,
+          });
+          break;
+      }
+    }
+    if (!m) m = buildPropModel(p, mats);
     m.position.set(p.x * s, 0, p.y * s);
     m.rotation.y = -p.angle;
     root.add(m);
     propMeshes.set(p.id, m);
   }
 
-  // === InstancedMesh Airport Runway & Taxiway Lights (only 4 draw calls!) ===
-  const lightGeo = new THREE.SphereGeometry(0.28, 6, 6);
+  // === Crisp Highway Edge Lines & Dashed Centerline down the 44m Connector Boulevard ===
+  const lineMatWhite = new THREE.MeshBasicMaterial({
+    color: 0xdbe4ef,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  });
+  const lineMatAmber = new THREE.MeshBasicMaterial({
+    color: 0xf59e0b,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  });
+  const edgeW = new THREE.Mesh(new THREE.PlaneGeometry(0.45, 986), lineMatWhite);
+  edgeW.rotation.x = -Math.PI / 2;
+  edgeW.position.set(1251.5, 0.14, 620);
+  const edgeE = edgeW.clone();
+  edgeE.position.x = 1292.5;
+  root.add(edgeW, edgeE);
+  const dashGeo = new THREE.PlaneGeometry(0.44, 6.5);
+  dashGeo.rotateX(-Math.PI / 2);
+  const dashCount = 62;
+  const dummy = new THREE.Object3D();
+  const dashInst = new THREE.InstancedMesh(dashGeo, lineMatAmber, dashCount);
+  for (let i = 0; i < dashCount; i++) {
+    dummy.position.set(1272, 0.14, 134 + i * 15.8);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    dashInst.setMatrixAt(i, dummy.matrix);
+  }
+  dashInst.instanceMatrix.needsUpdate = true;
+  dashInst.computeBoundingSphere();
+  root.add(dashInst);
+
+  // === InstancedMesh Airport Runway & Taxiway Flush Stud Lights (only 4 draw calls!) ===
+  const lightGeo = new THREE.CylinderGeometry(0.18, 0.22, 0.14, 8);
   const colorGroups: Record<'BLUE' | 'RED' | 'AMBER' | 'WHITE', Array<{ x: number; y: number }>> = {
     BLUE: [],
     RED: [],
@@ -410,16 +982,17 @@ export function buildWorld3D(
     BLUE: 0x38bdf8,
     RED: 0xff2b2b,
     AMBER: 0xf59e0b,
-    WHITE: 0xf8fafc,
+    WHITE: 0xe2e8f0,
   };
-  const dummy = new THREE.Object3D();
   (['BLUE', 'RED', 'AMBER', 'WHITE'] as const).forEach((k) => {
     const list = colorGroups[k];
     if (list.length === 0) return;
     const mat = new THREE.MeshBasicMaterial({ color: colorHex[k] });
     const inst = new THREE.InstancedMesh(lightGeo, mat, list.length);
     list.forEach((pt, idx) => {
-      dummy.position.set(pt.x * s, 0.35, pt.y * s);
+      dummy.position.set(pt.x * s, 0.16, pt.y * s);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       inst.setMatrixAt(idx, dummy.matrix);
     });
@@ -428,33 +1001,133 @@ export function buildWorld3D(
     root.add(inst);
   });
 
-  const ridgeMat = new THREE.MeshStandardMaterial({ color: 0x09111a, roughness: 0.95 });
-  const ridgeGeo = new THREE.ConeGeometry(62, 54, 5);
-  const ridgeInst = new THREE.InstancedMesh(ridgeGeo, ridgeMat, 36);
-  for (let i = 0; i < 36; i++) {
-    const a = (i / 36) * Math.PI * 2;
-    const rx = 680 + (i % 3) * 85;
-    const rz = 540 + (i % 3) * 75;
-    dummy.position.set(
-      (WORLD_WIDTH * s) / 2 + Math.cos(a) * rx,
-      22,
-      (WORLD_HEIGHT * s) / 2 + Math.sin(a) * rz
-    );
-    dummy.scale.set(1.3 + (i % 4) * 0.35, 0.85 + (i % 3) * 0.55, 1.05 + (i % 2) * 0.4);
-    dummy.rotation.y = i * 0.9;
-    dummy.updateMatrix();
-    ridgeInst.setMatrixAt(i, dummy.matrix);
+  // === Continuous Contoured Mountain Border & Endpoint-Sealing Tunnel Portals ===
+  const borderBuilt = buildMountainBorder(mats);
+  const mountainBorderGroup = borderBuilt.group;
+  root.add(mountainBorderGroup);
+  beaconLights.push(...borderBuilt.beacons);
+
+  const portalLights: THREE.Mesh[] = [];
+  // North connector highway tunnel portal
+  const northPortal = buildTunnelPortal(46, mats);
+  northPortal.group.position.set(1272, 0, 122);
+  root.add(northPortal.group);
+  portalLights.push(...northPortal.amberLights);
+
+  // South connector highway tunnel portal
+  const southPortal = buildTunnelPortal(46, mats);
+  southPortal.group.position.set(1272, 0, 1122);
+  southPortal.group.rotation.y = Math.PI;
+  root.add(southPortal.group);
+  portalLights.push(...southPortal.amberLights);
+
+  // Beaver County north canyon road-closed portal (plugs exact open cut-off from user screenshot!)
+  const beaverNorthPortal = buildTunnelPortal(58, mats);
+  beaverNorthPortal.group.position.set(1640, 0, 166);
+  root.add(beaverNorthPortal.group);
+  portalLights.push(...beaverNorthPortal.amberLights);
+
+  // Concrete Jersey hazard barriers lining the playable north/south connector perimeter
+  const barrierCoords: Array<{ x: number; z: number; rotY: number }> = [];
+  for (let bx = 960; bx <= 1236; bx += 7.5) {
+    barrierCoords.push({ x: bx, z: 129, rotY: 0 });
+    barrierCoords.push({ x: bx, z: 1116, rotY: 0 });
   }
-  ridgeInst.instanceMatrix.needsUpdate = true;
-  ridgeInst.computeBoundingSphere();
-  root.add(ridgeInst);
+  for (let bx = 1308; bx <= 1368; bx += 7.5) {
+    barrierCoords.push({ x: bx, z: 129, rotY: 0 });
+    barrierCoords.push({ x: bx, z: 1116, rotY: 0 });
+  }
+  for (let bx = 1378; bx <= 2015; bx += 9.5) {
+    // Low safety barrier rail tucked in front of Beaver's rocky cliffs
+    if (bx > 1605 && bx < 1675) continue; // tunnel portal covers canyon road mouth
+    barrierCoords.push({ x: bx, z: 173, rotY: 0 });
+  }
+  const barrierInst = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(6.8, 1.8, 1.1),
+    mats.hazardBarrier,
+    barrierCoords.length
+  );
+  barrierCoords.forEach((bc, i) => {
+    dummy.position.set(bc.x, 0.9, bc.z);
+    dummy.rotation.set(0, bc.rotY, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    barrierInst.setMatrixAt(i, dummy.matrix);
+  });
+  barrierInst.instanceMatrix.needsUpdate = true;
+  barrierInst.computeBoundingSphere();
+  root.add(barrierInst);
+
+  // === High-Mast Airport Floodlight Towers along Connector Highway & Ramp Plazas ===
+  const mastCoords: Array<[number, number]> = [
+    [1246, 220], [1298, 220],
+    [1246, 400], [1298, 400],
+    [1246, 580], [1298, 580],
+    [1246, 760], [1298, 760],
+    [1246, 940], [1298, 940],
+    [1246, 1080], [1298, 1080],
+    [972, 916], [1120, 916], [1120, 1086],
+    [972, 148], [1120, 148], [1120, 276],
+  ];
+  const poleInst = new THREE.InstancedMesh(
+    new THREE.CylinderGeometry(0.28, 0.44, 19, 6),
+    mats.steelDark,
+    mastCoords.length
+  );
+  const armInst = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(4.2, 0.55, 0.9),
+    mats.towerConcrete,
+    mastCoords.length
+  );
+  const headInst = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(3.6, 0.72, 0.65),
+    mats.floodlightGlow,
+    mastCoords.length
+  );
+  mastCoords.forEach(([mx, mz], i) => {
+    const faceX = mx < 1272 ? 1 : -1;
+    dummy.position.set(mx, 9.5, mz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    poleInst.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(mx + faceX * 1.4, 19.0, mz);
+    dummy.updateMatrix();
+    armInst.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(mx + faceX * 1.9, 18.6, mz);
+    dummy.updateMatrix();
+    headInst.setMatrixAt(i, dummy.matrix);
+  });
+  poleInst.instanceMatrix.needsUpdate = true;
+  armInst.instanceMatrix.needsUpdate = true;
+  headInst.instanceMatrix.needsUpdate = true;
+  poleInst.computeBoundingSphere();
+  armInst.computeBoundingSphere();
+  headInst.computeBoundingSphere();
+  root.add(poleInst, armInst, headInst);
 
   const update = (w: AirportWorld, timeSec: number) => {
+    // Gentle storm wave UV scroll on water surface (zero GC!)
+    mats.stormWaterTex.offset.x = (timeSec * 0.018) % 1;
+    mats.stormWaterTex.offset.y = (timeSec * 0.011) % 1;
+
     for (let i = 0; i < radarDishes.length; i++) {
       radarDishes[i].rotation.y = timeSec * (1.05 + i * 0.25) + i * 1.4;
     }
+    for (let i = 0; i < rotatingPropRadars.length; i++) {
+      rotatingPropRadars[i].rotation.y = timeSec * (0.85 + i * 0.2);
+    }
+    if (monorailShuttle) {
+      // Smooth inter-airport shuttle gliding between West International & East Beaver!
+      monorailShuttle.position.x = 1272 + Math.sin(timeSec * 0.08) * 380;
+    }
     for (let i = 0; i < beaconLights.length; i++) {
       beaconLights[i].visible = Math.sin(timeSec * 4.2 + i * 1.7) > -0.2;
+    }
+    for (let i = 0; i < portalLights.length; i++) {
+      portalLights[i].visible = Math.sin(timeSec * 6.0 + i * 0.85) > -0.35;
     }
     for (const b of w.buildings) {
       const entry = buildingMeshes.get(b.id);
@@ -479,6 +1152,8 @@ export function buildWorld3D(
 
   return {
     root,
+    mountainBorderGroup,
+    collider,
     buildingMeshes,
     aircraftMeshes,
     propMeshes,

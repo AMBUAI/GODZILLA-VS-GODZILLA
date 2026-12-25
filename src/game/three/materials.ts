@@ -51,6 +51,16 @@ export interface GameMaterialLibrary {
   oilMaterial: THREE.MeshPhysicalMaterial;
   skidMaterial: THREE.MeshBasicMaterial;
   glowSpriteTex: THREE.CanvasTexture;
+  // Perimeter Mountains, Water & Detail Structures
+  mountainRock: THREE.MeshStandardMaterial;
+  mountainRockTex: THREE.CanvasTexture;
+  mountainRockBump: THREE.CanvasTexture;
+  stormWater: THREE.MeshStandardMaterial;
+  stormWaterTex: THREE.CanvasTexture;
+  coastalGround: THREE.MeshStandardMaterial;
+  hazardBarrier: THREE.MeshStandardMaterial;
+  tunnelConcrete: THREE.MeshStandardMaterial;
+  floodlightGlow: THREE.MeshBasicMaterial;
 }
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -383,6 +393,187 @@ function createRampStripeTexture(maxAniso: number) {
   return configureTex(c, maxAniso, true, 1, 2);
 }
 
+function createMountainRockTextures(maxAniso: number) {
+  const [cColor, ctx] = makeCanvas(512, 512);
+  const [cBump, bctx] = makeCanvas(512, 512);
+
+  // Deep storm-soaked coastal granite / basalt base (no corduroy stripes!)
+  ctx.fillStyle = '#2d3540';
+  ctx.fillRect(0, 0, 512, 512);
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, 512, 512);
+
+  // Large irregular overlapping rock slabs and shadow facets
+  for (let i = 0; i < 220; i++) {
+    const cx = Math.random() * 512;
+    const cy = Math.random() * 512;
+    const rw = 26 + Math.random() * 94;
+    const rh = 18 + Math.random() * 72;
+    const tone = 30 + Math.floor(Math.random() * 44);
+    const warm = Math.random() < 0.2;
+    const moss = Math.random() < 0.16;
+    if (moss) {
+      ctx.fillStyle = `rgba(${34 + Math.floor(Math.random() * 14)},${52 + Math.floor(Math.random() * 18)},${40 + Math.floor(Math.random() * 12)},0.34)`;
+    } else if (warm) {
+      ctx.fillStyle = `rgba(${tone + 14},${tone + 9},${tone},0.28)`;
+    } else {
+      ctx.fillStyle = `rgba(${tone},${tone + 5},${tone + 12},0.36)`;
+    }
+    ctx.beginPath();
+    ctx.moveTo(cx - rw * 0.5, cy);
+    ctx.lineTo(cx - rw * 0.22, cy - rh * 0.5);
+    ctx.lineTo(cx + rw * 0.35, cy - rh * 0.38);
+    ctx.lineTo(cx + rw * 0.52, cy + rh * 0.12);
+    ctx.lineTo(cx + rw * 0.16, cy + rh * 0.52);
+    ctx.lineTo(cx - rw * 0.36, cy + rh * 0.42);
+    ctx.closePath();
+    ctx.fill();
+
+    const bv = 55 + Math.floor(Math.random() * 145);
+    bctx.fillStyle = `rgba(${bv},${bv},${bv},0.32)`;
+    bctx.fill();
+  }
+
+  // Fine mineral grain so close-up cliff faces look detailed and rough
+  for (let i = 0; i < 4200; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    const v = 22 + Math.floor(Math.random() * 52);
+    ctx.fillStyle = `rgba(${v},${v + 4},${v + 8},0.25)`;
+    ctx.fillRect(x, y, 2 + Math.random() * 2, 2 + Math.random() * 2);
+  }
+
+  // Crisp jagged geological fissures
+  ctx.strokeStyle = 'rgba(10,14,20,0.58)';
+  bctx.strokeStyle = 'rgba(14,14,14,0.72)';
+  for (let i = 0; i < 34; i++) {
+    let cx = Math.random() * 512;
+    let cy = Math.random() * 512;
+    const dir = (Math.random() - 0.5) * 2.2;
+    ctx.lineWidth = 1.0 + Math.random() * 2.0;
+    bctx.lineWidth = ctx.lineWidth + 1.0;
+    ctx.beginPath();
+    bctx.beginPath();
+    ctx.moveTo(cx, cy);
+    bctx.moveTo(cx, cy);
+    for (let s = 0; s < 6; s++) {
+      cx += dir * (12 + Math.random() * 18) + (Math.random() - 0.5) * 26;
+      cy += 16 + Math.random() * 26;
+      ctx.lineTo(cx, cy);
+      bctx.lineTo(cx, cy);
+    }
+    ctx.stroke();
+    bctx.stroke();
+  }
+
+  // Repeat (1, 1): mountain ring UVs already tile in real world meters!
+  return {
+    map: configureTex(cColor, maxAniso, true, 1, 1),
+    bumpMap: configureTex(cBump, maxAniso, false, 1, 1),
+  };
+}
+
+function createStormWaterTexture(maxAniso: number) {
+  const [c, ctx] = makeCanvas(512, 512);
+  ctx.fillStyle = '#0c1f2e';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Layered directional wind ripples & specular crests
+  for (let i = 0; i < 240; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    const w = 28 + Math.random() * 96;
+    const h = 3 + Math.random() * 9;
+    const bright = Math.random() < 0.35;
+    ctx.fillStyle = bright
+      ? `rgba(110,165,205,${0.08 + Math.random() * 0.14})`
+      : `rgba(5,16,26,${0.2 + Math.random() * 0.25})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, w * 0.5, h * 0.5, 0.14, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Subtle whitecap foam flecks
+  for (let i = 0; i < 95; i++) {
+    ctx.fillStyle = `rgba(186,225,248,${0.08 + Math.random() * 0.16})`;
+    ctx.fillRect(Math.random() * 512, Math.random() * 512, 6 + Math.random() * 18, 2);
+  }
+
+  return configureTex(c, maxAniso, true, 28, 28);
+}
+
+function createCoastalGroundTexture(maxAniso: number) {
+  const [c, ctx] = makeCanvas(512, 512);
+  ctx.fillStyle = '#152028';
+  ctx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 5500; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    const v = 16 + Math.floor(Math.random() * 24);
+    const moss = Math.random() < 0.25;
+    ctx.fillStyle = moss ? `rgb(${v},${v + 14},${v + 6})` : `rgb(${v},${v + 6},${v + 14})`;
+    ctx.fillRect(x, y, 3, 3);
+  }
+  return configureTex(c, maxAniso, true, 24, 24);
+}
+
+function createHazardBarrierTexture(maxAniso: number) {
+  const [c, ctx] = makeCanvas(256, 128);
+  // Concrete base
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(0, 0, 256, 128);
+  for (let i = 0; i < 900; i++) {
+    const v = 58 + Math.floor(Math.random() * 34);
+    ctx.fillStyle = `rgb(${v},${v + 4},${v + 10})`;
+    ctx.fillRect(Math.random() * 256, Math.random() * 128, 2, 2);
+  }
+  // Top warning chevron band
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 14, 256, 38);
+  ctx.clip();
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(0, 14, 256, 38);
+  ctx.fillStyle = '#111827';
+  for (let x = -64; x < 320; x += 36) {
+    ctx.beginPath();
+    ctx.moveTo(x, 14);
+    ctx.lineTo(x + 18, 14);
+    ctx.lineTo(x - 6, 52);
+    ctx.lineTo(x - 24, 52);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+  // Dark grime base line
+  ctx.fillStyle = 'rgba(10,14,20,0.55)';
+  ctx.fillRect(0, 102, 256, 26);
+  return configureTex(c, maxAniso, true, 1, 1);
+}
+
+function createTunnelConcreteTexture(maxAniso: number) {
+  const [c, ctx] = makeCanvas(256, 256);
+  ctx.fillStyle = '#262f3b';
+  ctx.fillRect(0, 0, 256, 256);
+  // Ribbed panel joints
+  for (let x = 0; x < 256; x += 32) {
+    ctx.fillStyle = 'rgba(10,14,20,0.55)';
+    ctx.fillRect(x, 0, 3, 256);
+    ctx.fillStyle = 'rgba(148,163,184,0.08)';
+    ctx.fillRect(x + 3, 0, 2, 256);
+  }
+  for (let y = 0; y < 256; y += 64) {
+    ctx.fillStyle = 'rgba(8,12,18,0.45)';
+    ctx.fillRect(0, y, 256, 3);
+  }
+  // Rain streaks
+  for (let i = 0; i < 65; i++) {
+    ctx.fillStyle = `rgba(10,15,24,${0.12 + Math.random() * 0.22})`;
+    ctx.fillRect(Math.random() * 256, Math.random() * 140, 2 + Math.random() * 5, 45 + Math.random() * 110);
+  }
+  return configureTex(c, maxAniso, true, 4, 2);
+}
+
 export function createMaterialLibrary(renderer: THREE.WebGLRenderer): GameMaterialLibrary {
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
   const textures: THREE.Texture[] = [];
@@ -412,6 +603,13 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): GameMateri
   const shadowTex = trackTex(createContactShadowTexture());
   const glowSpriteTex = trackTex(createGlowSpriteTexture());
   const rampTex = trackTex(createRampStripeTexture(maxAniso));
+  const mountainRockTextures = createMountainRockTextures(maxAniso);
+  const mountainRockTex = trackTex(mountainRockTextures.map);
+  const mountainRockBump = trackTex(mountainRockTextures.bumpMap);
+  const stormWaterTex = trackTex(createStormWaterTexture(maxAniso));
+  const coastalTex = trackTex(createCoastalGroundTexture(maxAniso));
+  const barrierTex = trackTex(createHazardBarrierTexture(maxAniso));
+  const tunnelTex = trackTex(createTunnelConcreteTexture(maxAniso));
 
   const groundGrass = trackMat(
     new THREE.MeshStandardMaterial({
@@ -423,10 +621,9 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): GameMateri
 
   const asphaltWet = trackMat(
     new THREE.MeshStandardMaterial({
-      map: asphalt.map,
-      roughnessMap: asphalt.roughMap,
-      roughness: 0.52,
-      metalness: 0.18,
+      color: 0x1a212b,
+      roughness: 0.72,
+      metalness: 0.08,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -436,9 +633,8 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): GameMateri
   const asphaltRunwayH = trackMat(
     new THREE.MeshStandardMaterial({
       map: rwyHTex,
-      roughnessMap: asphalt.roughMap,
-      roughness: 0.44,
-      metalness: 0.22,
+      roughness: 0.62,
+      metalness: 0.1,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
@@ -448,9 +644,8 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): GameMateri
   const asphaltRunwayV = trackMat(
     new THREE.MeshStandardMaterial({
       map: rwyVTex,
-      roughnessMap: asphalt.roughMap,
-      roughness: 0.44,
-      metalness: 0.22,
+      roughness: 0.62,
+      metalness: 0.1,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
@@ -459,10 +654,9 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): GameMateri
 
   const taxiway = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1e2530,
-      roughnessMap: asphalt.roughMap,
-      roughness: 0.5,
-      metalness: 0.15,
+      color: 0x1c232d,
+      roughness: 0.68,
+      metalness: 0.08,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -817,6 +1011,59 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): GameMateri
     })
   );
 
+  const mountainRock = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: mountainRockTex,
+      bumpMap: mountainRockBump,
+      bumpScale: 1.4,
+      vertexColors: true,
+      roughness: 0.9,
+      metalness: 0.06,
+      side: THREE.DoubleSide,
+    })
+  );
+
+  const stormWater = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: stormWaterTex,
+      color: 0x204763,
+      roughness: 0.22,
+      metalness: 0.34,
+      transparent: true,
+      opacity: 0.9,
+    })
+  );
+
+  const coastalGround = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: coastalTex,
+      roughness: 0.94,
+      metalness: 0.05,
+    })
+  );
+
+  const hazardBarrier = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: barrierTex,
+      roughness: 0.72,
+      metalness: 0.14,
+    })
+  );
+
+  const tunnelConcrete = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: tunnelTex,
+      roughness: 0.82,
+      metalness: 0.12,
+    })
+  );
+
+  const floodlightGlow = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xf1f7ff,
+    })
+  );
+
   return {
     groundGrass,
     asphaltWet,
@@ -862,6 +1109,15 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): GameMateri
     oilMaterial,
     skidMaterial,
     glowSpriteTex,
+    mountainRock,
+    mountainRockTex,
+    mountainRockBump,
+    stormWater,
+    stormWaterTex,
+    coastalGround,
+    hazardBarrier,
+    tunnelConcrete,
+    floodlightGlow,
     dispose: () => {
       textures.forEach((t) => t.dispose());
       materials.forEach((m) => m.dispose());

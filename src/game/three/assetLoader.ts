@@ -85,6 +85,7 @@ export interface GameAssetBundle {
   roofGunTemplate: THREE.Group;
   intlAirportTemplate: THREE.Group;
   beaverAirportTemplate: THREE.Group;
+  beaverAssetsTemplate: THREE.Group;
   cessnaTemplate: THREE.Group;
 }
 
@@ -97,6 +98,7 @@ const MODEL_PATHS = {
   roofGun: '/models/car_combat_machine_gun.glb',
   intlAirport: '/models/airport_international.glb',
   beaverAirport: '/models/beaver_county_airport.glb',
+  beaverAssets: '/models/beaver_assets.glb',
   cessna: '/models/cesna_airplane.glb',
 } as const;
 
@@ -141,17 +143,19 @@ export function loadGameAssets(
     roofGun: 0,
     intlAirport: 0,
     beaverAirport: 0,
+    beaverAssets: 0,
     cessna: 0,
   };
   const weights: Record<string, number> = {
     r32: 0.1,
     minigun: 0.08,
-    godzilla: 0.22,
+    godzilla: 0.21,
     driver: 0.07,
     landmine: 0.03,
     roofGun: 0.03,
-    intlAirport: 0.32,
-    beaverAirport: 0.1,
+    intlAirport: 0.3,
+    beaverAirport: 0.09,
+    beaverAssets: 0.04,
     cessna: 0.05,
   };
 
@@ -184,9 +188,10 @@ export function loadGameAssets(
     loadOne('roofGun', 'LOADING ROOF GUN'),
     loadOne('intlAirport', 'LOADING INTL AIRPORT'),
     loadOne('beaverAirport', 'LOADING BEAVER AIRFIELD'),
+    loadOne('beaverAssets', 'LOADING AIRPORT FLEET & PROPS'),
     loadOne('cessna', 'LOADING CESSNA FLEET'),
   ])
-    .then(([r32, minigun, godzilla, driver, landmine, roofGun, intlAirport, beaverAirport, cessna]) => {
+    .then(([r32, minigun, godzilla, driver, landmine, roofGun, intlAirport, beaverAirport, beaverAssets, cessna]) => {
       onProgress?.(100, 'READY');
       return {
         r32Template: r32.scene,
@@ -198,6 +203,7 @@ export function loadGameAssets(
         roofGunTemplate: roofGun.scene,
         intlAirportTemplate: intlAirport.scene,
         beaverAirportTemplate: beaverAirport.scene,
+        beaverAssetsTemplate: beaverAssets.scene,
         cessnaTemplate: cessna.scene,
       };
     })
@@ -649,7 +655,7 @@ export function instantiateGodzilla(
   box.getSize(size);
   box.getCenter(center);
 
-  const targetHeight = 36.0;
+  const targetHeight = 48.0;
   const scale = targetHeight / Math.max(0.01, size.y);
   clone.scale.multiplyScalar(scale);
   clone.position.set(
@@ -820,10 +826,48 @@ export function instantiateDriver(template: THREE.Group): LoadedDriverAsset {
   return { scene: pivot, bones, restPose };
 }
 
+/**
+ * Samples decoded world-space vertex Y coordinates to find the dominant flat
+ * apron/tarmac elevation so large multi-mesh airport GLBs sit flush on the ground.
+ */
+function findDominantGroundY(obj: THREE.Object3D): number {
+  const tmp = new THREE.Vector3();
+  const hist = new Map<number, number>();
+  const rawBox = new THREE.Box3().setFromObject(obj);
+  const spanY = Math.max(0.01, rawBox.max.y - rawBox.min.y);
+  const bucketSize = Math.max(0.02, spanY / 160);
+
+  obj.traverse((child) => {
+    if (!(child as THREE.Mesh).isMesh) return;
+    const mesh = child as THREE.Mesh;
+    const pos = mesh.geometry.attributes.position as THREE.BufferAttribute | undefined;
+    if (!pos) return;
+    const step = Math.max(1, Math.floor(pos.count / 900));
+    for (let i = 0; i < pos.count; i += step) {
+      tmp.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+      const bucket = Math.round(tmp.y / bucketSize) * bucketSize;
+      hist.set(bucket, (hist.get(bucket) ?? 0) + 1);
+    }
+  });
+
+  // Pick the most frequent Y bucket in the lower half of the model (the tarmac plane!)
+  const maxAllowed = rawBox.min.y + spanY * 0.45;
+  let bestY = rawBox.min.y;
+  let bestCount = -1;
+  for (const [y, cnt] of hist.entries()) {
+    if (y <= maxAllowed && cnt > bestCount) {
+      bestCount = cnt;
+      bestY = y;
+    }
+  }
+  return bestY;
+}
+
 export function instantiateInternationalAirport(
   template: THREE.Group,
-  targetSpanX = 390
-): THREE.Group {
+  maxSpanX = 1180,
+  maxSpanZ = 970
+): { group: THREE.Group; size: THREE.Vector3 } {
   const clone = template.clone(true);
   clone.updateMatrixWorld(true);
 
@@ -833,10 +877,21 @@ export function instantiateInternationalAirport(
   rawBox.getSize(rawSize);
   rawBox.getCenter(rawCenter);
 
-  const scale = targetSpanX / Math.max(1, rawSize.x);
+  // Exact 1:1 human scale derived from the GLB's ATC tower (~55m), terminals (~25m),
+  // and parked commercial airliners (~40m) relative to the 4.60m R32 GT-R!
+  const scale = Math.min(
+    maxSpanX / Math.max(1, rawSize.x),
+    maxSpanZ / Math.max(1, rawSize.z)
+  );
+  const groundY = findDominantGroundY(clone);
+
   const pivot = new THREE.Group();
   clone.scale.multiplyScalar(scale);
-  clone.position.set(-rawCenter.x * scale, 0.08, -rawCenter.z * scale);
+  clone.position.set(
+    -rawCenter.x * scale,
+    -groundY * scale + 0.04,
+    -rawCenter.z * scale
+  );
   pivot.add(clone);
 
   clone.traverse((child) => {
@@ -847,8 +902,14 @@ export function instantiateInternationalAirport(
       if (!orig) return orig;
       const m = (orig as THREE.MeshStandardMaterial).clone();
       m.side = THREE.DoubleSide;
-      if (m.roughness !== undefined) m.roughness = Math.max(0.45, Math.min(0.92, m.roughness || 0.72));
-      if (m.metalness !== undefined) m.metalness = Math.min(0.45, m.metalness || 0.12);
+      if (!m.map && /merged/i.test(m.name || '')) {
+        m.color.setHex(0x4b5563);
+        m.roughness = 0.86;
+        m.metalness = 0.08;
+      } else {
+        if (m.roughness !== undefined) m.roughness = Math.max(0.42, Math.min(0.88, m.roughness || 0.68));
+        if (m.metalness !== undefined) m.metalness = Math.min(0.38, m.metalness || 0.12);
+      }
       if (m.transparent && m.opacity < 0.95) {
         m.depthWrite = false;
       }
@@ -858,45 +919,76 @@ export function instantiateInternationalAirport(
     const mb = new THREE.Box3().setFromObject(mesh);
     const ms = new THREE.Vector3();
     mb.getSize(ms);
-    mesh.castShadow = ms.y > 4 && ms.x < 300;
+    mesh.castShadow = ms.y > 4 && ms.x < 450;
     mesh.receiveShadow = true;
   });
 
-  return pivot;
+  // Solid dark-asphalt foundation pad directly beneath the GLB to fill outer cutout voids cleanly
+  const finalSize = rawSize.multiplyScalar(scale);
+  const pad = new THREE.Mesh(
+    new THREE.PlaneGeometry(finalSize.x * 1.01, finalSize.z * 1.01),
+    new THREE.MeshStandardMaterial({ color: 0x18212b, roughness: 0.92, metalness: 0.05 })
+  );
+  pad.rotation.x = -Math.PI / 2;
+  pad.position.y = -0.06;
+  pad.receiveShadow = true;
+  pad.name = '__foundation_pad';
+  pivot.add(pad);
+
+  return { group: pivot, size: finalSize };
 }
 
 export function instantiateBeaverAirport(
   template: THREE.Group,
-  scale = 4.5
-): THREE.Group {
+  maxSpanX = 794,
+  maxSpanZ = 952,
+  rockOverrides?: { map?: THREE.Texture; bumpMap?: THREE.Texture }
+): { group: THREE.Group; size: THREE.Vector3 } {
   const clone = template.clone(true);
   clone.updateMatrixWorld(true);
 
   const rawBox = new THREE.Box3().setFromObject(clone);
+  const rawSize = new THREE.Vector3();
   const rawCenter = new THREE.Vector3();
+  rawBox.getSize(rawSize);
   rawBox.getCenter(rawCenter);
 
+  // Exact 1:1 human scale for Beaver County GA Airport (~700m twin runways,
+  // ~11m hangars, ~23m control tower, natural drivable hills & river valley!).
+  const scaleXZ = Math.min(
+    maxSpanX / Math.max(1, rawSize.x),
+    maxSpanZ / Math.max(1, rawSize.z)
+  );
+  const scaleY = scaleXZ * (14.0 / 18.0);
   const pivot = new THREE.Group();
-  clone.scale.multiplyScalar(scale);
-  clone.position.set(-rawCenter.x * scale, 0.07, -rawCenter.z * scale);
+  clone.scale.set(scaleXZ, scaleY, scaleXZ);
+  clone.position.set(-rawCenter.x * scaleXZ, 0.06, -rawCenter.z * scaleXZ);
   pivot.add(clone);
 
   clone.traverse((child) => {
     if (!(child as THREE.Mesh).isMesh) return;
     const mesh = child as THREE.Mesh;
-    const name = `${mesh.name || ''}`.toLowerCase();
-    if (/waterair|sand[13]/.test(name)) {
-      mesh.visible = false;
-      return;
-    }
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const cloned = mats.map((orig) => {
       if (!orig) return orig;
       const m = (orig as THREE.MeshStandardMaterial).clone();
+      const mn = `${m.name || ''} ${mesh.name || ''}`.toLowerCase();
       m.side = THREE.DoubleSide;
       m.roughness = 0.78;
-      m.metalness = 0.1;
-      if (m.map && (m.transparent || /palm|shrub|plant|fence|wire/.test(name))) {
+      m.metalness = 0.08;
+      if (!m.map) {
+        // Untextured terrain mesh (Merged_materials) rendered pure white in source GLB —
+        // skin it with dark wet coastal granite rock so canyon cliffs blend seamlessly!
+        m.color.setHex(0x6e7b8a);
+        if (rockOverrides?.map) m.map = rockOverrides.map;
+        if (rockOverrides?.bumpMap) {
+          m.bumpMap = rockOverrides.bumpMap;
+          m.bumpScale = 1.25;
+        }
+        m.roughness = 0.9;
+        m.metalness = 0.06;
+        m.needsUpdate = true;
+      } else if (m.transparent || /palm|shrub|plant|fence|wire|mesh/.test(mn)) {
         m.alphaTest = 0.35;
         m.transparent = false;
       }
@@ -907,6 +999,85 @@ export function instantiateBeaverAirport(
     mesh.receiveShadow = true;
   });
 
+  const finalSize = new THREE.Vector3(rawSize.x * scaleXZ, rawSize.y * scaleY, rawSize.z * scaleXZ);
+  return { group: pivot, size: finalSize };
+}
+
+/**
+ * Indexes all 27 extracted Beaver County 3D models by name for zero-cost cloning.
+ */
+export function buildBeaverAssetCatalog(template: THREE.Group): Map<string, THREE.Object3D> {
+  const catalog = new Map<string, THREE.Object3D>();
+  template.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh || (obj.children.length > 0 && obj !== template)) {
+      if (obj.name && !catalog.has(obj.name)) {
+        // Store top-level asset nodes only (direct children of scene root)
+        if (obj.parent === template) {
+          catalog.set(obj.name, obj);
+        }
+      }
+    }
+  });
+  return catalog;
+}
+
+/**
+ * Clones a single extracted Beaver County 3D model, normalizes it with bottom at y=0,
+ * oriented along +X if requested, and scales by either targetHeight or targetLength.
+ */
+export function instantiateBeaverAsset(
+  catalog: Map<string, THREE.Object3D>,
+  name: string,
+  targetSize: number,
+  fitMode: 'height' | 'maxSpan' | 'lengthX' = 'height',
+  opts?: { rotY?: number; castShadow?: boolean; alphaTest?: boolean }
+): THREE.Group | null {
+  const src = catalog.get(name);
+  if (!src) return null;
+  const clone = src.clone(true);
+  clone.position.set(0, 0, 0);
+  clone.rotation.set(0, opts?.rotY ?? 0, 0);
+  clone.scale.set(1, 1, 1);
+
+  clone.traverse((child) => {
+    if (!(child as THREE.Mesh).isMesh) return;
+    const mesh = child as THREE.Mesh;
+    mesh.castShadow = opts?.castShadow ?? true;
+    mesh.receiveShadow = true;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const fixed = mats.map((orig) => {
+      if (!orig) return orig;
+      const m = orig as THREE.MeshStandardMaterial;
+      m.side = THREE.DoubleSide;
+      if (opts?.alphaTest || m.alphaTest > 0) {
+        m.alphaTest = 0.35;
+        m.transparent = false;
+      }
+      if (m.roughness !== undefined && m.roughness < 0.35) m.roughness = 0.55;
+      return m;
+    });
+    mesh.material = Array.isArray(mesh.material) ? fixed : fixed[0];
+  });
+
+  const pivot = new THREE.Group();
+  pivot.add(clone);
+  pivot.updateMatrixWorld(true);
+
+  const box = new THREE.Box3().setFromObject(pivot);
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+
+  const denom =
+    fitMode === 'height'
+      ? size.y
+      : fitMode === 'lengthX'
+      ? Math.max(size.x, size.z)
+      : Math.max(size.x, size.y, size.z);
+  const scale = targetSize / Math.max(0.001, denom);
+  clone.scale.setScalar(scale);
+  clone.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
   return pivot;
 }
 

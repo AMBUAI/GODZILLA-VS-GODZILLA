@@ -182,16 +182,12 @@ export function GameHUD({
               <circle cx="43" cy="43" r="42" fill="none" stroke="rgba(148,163,184,0.18)" strokeWidth="1" />
               <line x1="43" y1="0" x2="43" y2="86" stroke="rgba(148,163,184,0.16)" strokeWidth="1" />
               <line x1="0" y1="43" x2="86" y2="43" stroke="rgba(148,163,184,0.16)" strokeWidth="1" />
-              <rect x={mapX(480)} y={mapY(460)} width={mapX(3680)} height={mapY(1900)} fill="rgba(251,191,36,0.22)" />
-              <rect x={mapX(4640)} y={mapY(460)} width={mapX(3680)} height={mapY(1900)} fill="rgba(56,189,248,0.2)" />
-              <rect x={mapX(300)} y={mapY(2620)} width={mapX(8200)} height={mapY(380)} fill="rgba(148,163,184,0.38)" />
-              <rect x={mapX(1100)} y={mapY(4920)} width={mapX(6600)} height={mapY(260)} fill="rgba(148,163,184,0.26)" />
-              <rect x={mapX(2420)} y={mapY(320)} width={mapX(260)} height={mapY(4960)} fill="rgba(148,163,184,0.24)" />
-              <rect x={mapX(6180)} y={mapY(320)} width={mapX(260)} height={mapY(4960)} fill="rgba(148,163,184,0.24)" />
-              <circle cx={mapX(4395)} cy={mapY(3395)} r="2.1" fill="#e2e8f0" />
-              <rect x={mapX(4060)} y={mapY(3760)} width="4" height="3.5" fill="#10b981" />
-              <rect x={mapX(3260)} y={mapY(3560)} width={mapX(420)} height={mapY(320)} fill="rgba(148,163,184,0.45)" />
-              <rect x={mapX(5280)} y={mapY(3560)} width="4.5" height="6" fill="#38bdf8" />
+              <rect x={mapX(250)} y={mapY(1170)} width={mapX(11790)} height={mapY(9660)} fill="rgba(251,191,36,0.28)" />
+              <rect x={mapX(13400)} y={mapY(1240)} width={mapX(7940)} height={mapY(9520)} fill="rgba(56,189,248,0.26)" />
+              <rect x={mapX(12500)} y={mapY(480)} width={mapX(440)} height={mapY(11040)} fill="rgba(148,163,184,0.45)" />
+              <rect x={mapX(9600)} y={mapY(9200)} width={mapX(2900)} height={mapY(2100)} fill="rgba(148,163,184,0.16)" />
+              <rect x={mapX(9600)} y={mapY(680)} width={mapX(2900)} height={mapY(1700)} fill="rgba(148,163,184,0.14)" />
+              <rect x={mapX(12120)} y={mapY(8360)} width="4" height="3.5" fill="#10b981" />
               <circle cx={mapX(hud.godzillaX)} cy={mapY(hud.godzillaY)} r="4.2" fill="#ef4444" stroke="#fca5a5" strokeWidth="1" />
               <g transform={`translate(${mapX(hud.playerX)}, ${mapY(hud.playerY)}) rotate(${(hud.playerAngle * 180) / Math.PI + 90})`}>
                 <polygon points="0,-5 3.6,4 0,2.2 -3.6,4" fill="#38bdf8" />

@@ -2,12 +2,13 @@ import {
   createAirportWorld,
   getAircraftLocalBoxes,
   getGroundElevation,
+  getPlayableYRangeAtX,
   getRampHeightAt,
-  WORLD_HEIGHT,
-  WORLD_WIDTH,
+  PLAYABLE_BOUNDS,
   type AirportWorld,
 } from './airport';
 import { GameAudio } from './audio';
+import type { TerrainCollider } from './terrainTypes';
 import {
   WEAPON_CONFIG,
   type CameraMode,
@@ -329,6 +330,38 @@ export class GodzillaGameEngine {
   private roarThrottle = 0;
   private autoFireHeldGun = false;
   private collisionCooldown = 0;
+  public terrainCollider: TerrainCollider | null = null;
+
+  private sampleSurface(x: number, y: number, currentZ: number): {
+    groundZ: number;
+    onRamp: AirportWorld['ramps'][number] | null;
+    onDeck: boolean;
+    nx: number;
+    ny: number;
+    nz: number;
+    fromMesh: boolean;
+  } {
+    const base = getGroundElevation(this.world, x, y, currentZ);
+    if (!this.terrainCollider) {
+      return { ...base, nx: 0, ny: 1, nz: 0, fromMesh: false };
+    }
+    const meshHit = this.terrainCollider.sampleGround(x * 0.1, y * 0.1, currentZ * 0.1, 1.35);
+    if (meshHit.hit) {
+      const meshZ = meshHit.y * 10;
+      if (meshZ >= base.groundZ - 0.5) {
+        return {
+          groundZ: meshZ,
+          onRamp: base.onRamp,
+          onDeck: base.onDeck || meshZ > 15,
+          nx: meshHit.nx,
+          ny: meshHit.ny,
+          nz: meshHit.nz,
+          fromMesh: true,
+        };
+      }
+    }
+    return { ...base, nx: 0, ny: 1, nz: 0, fromMesh: false };
+  }
 
   constructor(audio: GameAudio, settings: GameSettings) {
     this.audio = audio;
@@ -351,13 +384,13 @@ export class GodzillaGameEngine {
 
   private createInitialCar(): PlayerCar {
     return {
-      x: 1580,
-      y: 2810,
+      x: 12720,
+      y: 8200,
       z: 0,
       vz: 0,
       vx: 0,
       vy: 0,
-      angle: 0, // facing east down runway 09/27 toward Godzilla!
+      angle: -Math.PI / 2, // facing straight north between BOTH 1:1 human-scale airports!
       angularVel: 0,
       speedKmh: 0,
       signedSpeed: 0,
@@ -391,10 +424,10 @@ export class GodzillaGameEngine {
 
   private createInitialGodzilla(): GodzillaState {
     return {
-      x: 3120,
-      y: 2660,
-      angle: Math.PI * 0.94,
-      targetAngle: Math.PI * 0.94,
+      x: 12720,
+      y: 6100,
+      angle: Math.PI / 2,
+      targetAngle: Math.PI / 2,
       vx: 0,
       vy: 0,
       hp: 1000,
@@ -408,13 +441,13 @@ export class GodzillaGameEngine {
       mouthOpen: 0,
       dorsalGlow: 0.35,
       breathActive: false,
-      breathAngle: Math.PI * 0.82,
+      breathAngle: Math.PI / 2,
       breathLength: 0,
       breathMaxLength: 1350,
-      breathTargetX: 1600,
-      breathTargetY: 1980,
-      breathImpactX: 1600,
-      breathImpactY: 1980,
+      breathTargetX: 12720,
+      breathTargetY: 8200,
+      breathImpactX: 12720,
+      breathImpactY: 8200,
       breathImpactZ: 10,
       breathLocked: false,
       breathChargeProgress: 0,
@@ -423,11 +456,11 @@ export class GodzillaGameEngine {
       breathHittingCar: false,
       breathHalfWidth: 26,
       breathLeanForward: 0,
-      lastKnownPlayerX: 1120,
-      lastKnownPlayerY: 2020,
+      lastKnownPlayerX: 12720,
+      lastKnownPlayerY: 8200,
       playerDetected: false,
-      roamTargetX: 2150,
-      roamTargetY: 1200,
+      roamTargetX: 12720,
+      roamTargetY: 4200,
       stompRadius: 0,
       stompActive: false,
       slipProgress: 0,
@@ -657,8 +690,8 @@ export class GodzillaGameEngine {
       }
     }
 
-    // Ground elevation & ramp physics
-    const elev = getGroundElevation(this.world, c.x, c.y, c.z);
+    // Ground elevation & real 3D mesh slope/ramp physics
+    const elev = this.sampleSurface(c.x, c.y, c.z);
     let airborne = c.z > elev.groundZ + 4;
     c.onElevatedDeck = elev.onDeck && !airborne;
 
@@ -861,10 +894,24 @@ export class GodzillaGameEngine {
       this.prevRearLeft = { x: rlX, y: rlY, valid: true };
       this.prevRearRight = { x: rrX, y: rrY, valid: true };
 
-      // Suspension body roll & pitch feedback (subtle real squat on flat ground, full angle on ramps!)
-      const targetRoll = clamp(lateralVel / 340, -0.18, 0.18);
+      // Suspension body roll & pitch feedback + REAL 3D terrain slope alignment!
+      let targetRoll = clamp(lateralVel / 340, -0.18, 0.18);
       let targetPitch = clamp((driveForce / 420) * 0.085, -0.06, 0.075);
-      if (elev.onRamp) {
+      if (elev.fromMesh && elev.ny < 0.998) {
+        // Project terrain surface normal onto car forward & right axes (engine Y === 3D Z)
+        const fwdX = Math.cos(c.angle);
+        const fwdZ = Math.sin(c.angle);
+        const rightX = -fwdZ;
+        const rightZ = fwdX;
+        const slopeFwd = -(elev.nx * fwdX + elev.nz * fwdZ) / Math.max(0.2, elev.ny);
+        const slopeRight = (elev.nx * rightX + elev.nz * rightZ) / Math.max(0.2, elev.ny);
+        targetPitch += clamp(Math.atan(slopeFwd), -0.52, 0.52);
+        targetRoll += clamp(Math.atan(slopeRight), -0.36, 0.36);
+        // Subtle tangible gravity pull uphill / push downhill!
+        const gravForce = -slopeFwd * 155;
+        c.vx += fwdX * gravForce * dt;
+        c.vy += fwdZ * gravForce * dt;
+      } else if (elev.onRamp) {
         const r = elev.onRamp;
         const slopeLen = r.direction === 'N' || r.direction === 'S' ? r.h : r.w;
         const dirVecX = r.direction === 'E' ? 1 : r.direction === 'W' ? -1 : 0;
@@ -899,11 +946,13 @@ export class GodzillaGameEngine {
     let lastSlopeVz = 0;
 
     for (let s = 0; s < substeps; s++) {
-      c.x = clamp(c.x + stepX, 80, WORLD_WIDTH - 80);
-      c.y = clamp(c.y + stepY, 80, WORLD_HEIGHT - 80);
+      c.x += stepX;
+      c.y += stepY;
+      this.enforcePlayableCarBorder();
       this.resolveCarCollisions(refZ);
+      this.enforcePlayableCarBorder();
 
-      const stepElev = getGroundElevation(this.world, c.x, c.y, refZ);
+      const stepElev = this.sampleSurface(c.x, c.y, refZ);
 
       if (!airborne) {
         if (stepElev.groundZ < refZ - 5) {
@@ -967,8 +1016,8 @@ export class GodzillaGameEngine {
         } else {
           // Staying on ground, ramp slope, or elevated rooftop
           const climbVz = (stepElev.groundZ - refZ) / Math.max(0.0005, subDt);
-          if (stepElev.onRamp && climbVz > 0) {
-            lastSlopeVz = Math.max(lastSlopeVz, climbVz);
+          if ((stepElev.onRamp || stepElev.fromMesh) && climbVz > 0) {
+            lastSlopeVz = Math.max(lastSlopeVz, Math.min(260, climbVz));
           }
           lastOnRamp = stepElev.onRamp;
           lastWasDeck = stepElev.onDeck;
@@ -1129,6 +1178,32 @@ export class GodzillaGameEngine {
     return impactSpeed;
   }
 
+  private enforcePlayableCarBorder(): void {
+    const c = this.car;
+    const margin = 24;
+    const minX = PLAYABLE_BOUNDS.westMinX + margin;
+    const maxX = PLAYABLE_BOUNDS.eastMaxX - margin;
+
+    if (c.x < minX) {
+      c.x = minX;
+      this.applyCarImpact(1, 0, 0.25, 0.9, 0.025, c.x - 10, c.y);
+    } else if (c.x > maxX) {
+      c.x = maxX;
+      this.applyCarImpact(-1, 0, 0.25, 0.9, 0.025, c.x + 10, c.y);
+    }
+
+    const { minY, maxY } = getPlayableYRangeAtX(c.x);
+    const lo = minY + margin;
+    const hi = maxY - margin;
+    if (c.y < lo) {
+      c.y = lo;
+      this.applyCarImpact(0, 1, 0.25, 0.9, 0.025, c.x, c.y - 10);
+    } else if (c.y > hi) {
+      c.y = hi;
+      this.applyCarImpact(0, -1, 0.25, 0.9, 0.025, c.x, c.y + 10);
+    }
+  }
+
   private resolveCarCollisions(refZ: number): void {
     const c = this.car;
     const fx = Math.cos(c.angle);
@@ -1171,6 +1246,21 @@ export class GodzillaGameEngine {
       }
       return { hit: anyHit, impact: maxImpact, nx: lastNx, ny: lastNy };
     };
+
+    // 0. Real 3D mesh walls from BOTH airports (terminals, hangars, towers, parapets, cliffs!)
+    if (this.terrainCollider) {
+      resolveAgainst(
+        (px, py) => {
+          const hit = this.terrainCollider!.resolveWallCircle(px * 0.1, py * 0.1, refZ * 0.1, bumperR * 0.1);
+          if (!hit.hit) return { hit: false, dx: 0, dy: 0, nx: 0, ny: 0 };
+          const d = hit.depth * 10;
+          return { hit: true, dx: hit.nx * d, dy: hit.nz * d, nx: hit.nx, ny: hit.nz };
+        },
+        0.24,
+        0.92,
+        0.04
+      );
+    }
 
     // 1. Buildings, Terminals, Hangars, Control Towers, Sky Deck, Parking Decks & Overpass Piers
     for (const b of this.world.buildings) {
@@ -1273,7 +1363,30 @@ export class GodzillaGameEngine {
           case 'BAGGAGE_CART':
             return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 0, 0, 16, 9);
           case 'BARRIER':
-            return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 0, 0, 18, 4.5);
+          case 'GATE':
+            return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 0, 0, 20, 4.5);
+          case 'JETWASH':
+            return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 0, 0, 62, 16);
+          case 'HUT':
+            return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 0, 0, 34, 24);
+          case 'STAIRS':
+            return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 0, 0, 24, 14);
+          case 'DEFLECTOR':
+            return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 0, 0, 20, 14);
+          case 'ADBOARD':
+            return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 0, 0, 20, 6);
+          case 'RADAR':
+            return pushCircleOutCircle(px, py, bumperR, p.x, p.y, 24);
+          case 'ANTENNA':
+            return pushCircleOutCircle(px, py, bumperR, p.x, p.y, 12);
+          case 'PALM_TREE':
+            return pushCircleOutCircle(px, py, bumperR, p.x, p.y, 9);
+          case 'SHRUB':
+            return pushCircleOutCircle(px, py, bumperR, p.x, p.y, 10);
+          case 'OIL_DRUM':
+          case 'LUGGAGE':
+          case 'TROLLEY':
+            return pushCircleOutCircle(px, py, bumperR, p.x, p.y, 11);
           case 'SIGN':
             return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 0, 0, 13, 4.5);
           case 'LIGHT_POLE':
@@ -1288,7 +1401,17 @@ export class GodzillaGameEngine {
       if (!res.hit) continue;
 
       // Fragile props shatter only on genuinely hard hits (with real impact slowdown)
-      if ((p.kind === 'CRATE' || p.kind === 'SIGN' || p.kind === 'LIGHT_POLE') && res.impact > 160) {
+      if (
+        (p.kind === 'CRATE' ||
+          p.kind === 'SIGN' ||
+          p.kind === 'LIGHT_POLE' ||
+          p.kind === 'OIL_DRUM' ||
+          p.kind === 'LUGGAGE' ||
+          p.kind === 'TROLLEY' ||
+          p.kind === 'ADBOARD' ||
+          p.kind === 'SHRUB') &&
+        res.impact > 160
+      ) {
         this.destroyProp(p);
         c.vx *= 0.82;
         c.vy *= 0.82;
@@ -1820,8 +1943,10 @@ export class GodzillaGameEngine {
             g.roamTargetX = target.x;
             g.roamTargetY = target.y;
           } else {
-            g.roamTargetX = 480 + Math.random() * (WORLD_WIDTH - 960);
-            g.roamTargetY = 480 + Math.random() * (WORLD_HEIGHT - 960);
+            const rx = PLAYABLE_BOUNDS.westMinX + 420 + Math.random() * (PLAYABLE_BOUNDS.eastMaxX - PLAYABLE_BOUNDS.westMinX - 840);
+            const yr = getPlayableYRangeAtX(rx);
+            g.roamTargetX = rx;
+            g.roamTargetY = yr.minY + 340 + Math.random() * (yr.maxY - yr.minY - 680);
           }
         }
         g.targetAngle = Math.atan2(dy, dx);
@@ -2229,8 +2354,9 @@ export class GodzillaGameEngine {
         g.action = 'ROAM';
     }
 
-    g.x = clamp(g.x, 220, WORLD_WIDTH - 220);
-    g.y = clamp(g.y, 220, WORLD_HEIGHT - 220);
+    g.x = clamp(g.x, PLAYABLE_BOUNDS.westMinX + 260, PLAYABLE_BOUNDS.eastMaxX - 260);
+    const gRange = getPlayableYRangeAtX(g.x);
+    g.y = clamp(g.y, gRange.minY + 260, gRange.maxY - 260);
   }
 
   private advanceGodzillaWalk(dt: number, speedMult: number): void {
@@ -2546,7 +2672,7 @@ export class GodzillaGameEngine {
       godzillaMaxHp: this.godzilla.maxHp,
       godzillaPhase: this.godzilla.phase,
       godzillaAction: this.godzilla.action,
-      godzillaDistance: Math.round(gzDist),
+      godzillaDistance: Math.round(gzDist * 0.1),
       godzillaInRange: {
         HEAVY_GUN: gzDist <= WEAPON_CONFIG.HEAVY_GUN.range,
         LAUNCHER: gzDist <= WEAPON_CONFIG.LAUNCHER.range,

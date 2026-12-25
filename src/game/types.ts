@@ -345,7 +345,7 @@ export interface AirportRamp {
 
 export interface AirportAircraft {
   id: string;
-  kind: 'PASSENGER_JET' | 'PRIVATE_JET_1' | 'PRIVATE_JET_2' | 'CARGO_PLANE' | 'CESSNA';
+  kind: 'PASSENGER_JET' | 'PRIVATE_JET_1' | 'PRIVATE_JET_2' | 'CARGO_PLANE' | 'CESSNA' | 'HELICOPTER';
   x: number;
   y: number;
   angle: number;
@@ -359,7 +359,30 @@ export interface AirportAircraft {
 
 export interface AirportProp {
   id: string;
-  kind: 'FUEL_TRUCK' | 'BAGGAGE_CART' | 'CRATE' | 'LIGHT_POLE' | 'CONE' | 'TOWER_VAN' | 'BUS' | 'CONTAINER' | 'BARRIER' | 'SIGN';
+  kind:
+    | 'FUEL_TRUCK'
+    | 'BAGGAGE_CART'
+    | 'CRATE'
+    | 'LIGHT_POLE'
+    | 'CONE'
+    | 'TOWER_VAN'
+    | 'BUS'
+    | 'CONTAINER'
+    | 'BARRIER'
+    | 'SIGN'
+    | 'STAIRS'
+    | 'RADAR'
+    | 'ANTENNA'
+    | 'HUT'
+    | 'JETWASH'
+    | 'DEFLECTOR'
+    | 'GATE'
+    | 'OIL_DRUM'
+    | 'LUGGAGE'
+    | 'TROLLEY'
+    | 'ADBOARD'
+    | 'PALM_TREE'
+    | 'SHRUB';
   x: number;
   y: number;
   angle: number;

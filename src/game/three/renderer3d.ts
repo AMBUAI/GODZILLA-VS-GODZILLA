@@ -158,7 +158,7 @@ export class GameRenderer3D {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.24;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -166,30 +166,30 @@ export class GameRenderer3D {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x050b14);
-    this.scene.fog = new THREE.FogExp2(0x060d18, 0.00175);
+    this.scene.background = new THREE.Color(0x162438);
+    this.scene.fog = new THREE.FogExp2(0x132033, 0.00028);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.28;
+    this.scene.environmentIntensity = 0.45;
     pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.12, 2400);
+    this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.12, 6500);
     this.cockpit = buildCockpitRig();
     this.camera.add(this.cockpit.root);
     this.scene.add(this.camera);
 
-    // Moody Stormy Midnight Lighting Rig (+ cool rim light so Godzilla's face & scales read crisply!)
-    this.hemiLight = new THREE.HemisphereLight(0x5288c4, 0x0e1826, 0.56);
+    // Cinematic Storm-Twilight Lighting Rig so BOTH real 3D airports read clearly!
+    this.hemiLight = new THREE.HemisphereLight(0xaad0f7, 0x243447, 1.32);
     this.scene.add(this.hemiLight);
 
-    this.moonKey = new THREE.DirectionalLight(0xb8d6f7, 0.92);
-    this.moonKey.position.set(120, 140, -90);
+    this.moonKey = new THREE.DirectionalLight(0xdceeff, 1.55);
+    this.moonKey.position.set(160, 190, -110);
     this.moonKey.castShadow = !this.isSoftwareGl;
     this.moonKey.shadow.mapSize.set(1024, 1024);
     this.moonKey.shadow.camera.near = 10;
-    this.moonKey.shadow.camera.far = 420;
-    const d = 110;
+    this.moonKey.shadow.camera.far = 480;
+    const d = 120;
     this.moonKey.shadow.camera.left = -d;
     this.moonKey.shadow.camera.right = d;
     this.moonKey.shadow.camera.top = d;
@@ -198,8 +198,8 @@ export class GameRenderer3D {
     this.moonKey.shadow.normalBias = 0.025;
     this.scene.add(this.moonKey, this.moonKey.target);
 
-    const stormRimLight = new THREE.DirectionalLight(0x38bdf8, 0.42);
-    stormRimLight.position.set(-110, 65, 130);
+    const stormRimLight = new THREE.DirectionalLight(0x7dd3fc, 0.72);
+    stormRimLight.position.set(-140, 85, 160);
     this.scene.add(stormRimLight);
 
     this.lightningLight = new THREE.DirectionalLight(0xcce8ff, 0);
@@ -428,6 +428,7 @@ export class GameRenderer3D {
         this.worldExtraAssets = {
           intlAirportTemplate: bundle.intlAirportTemplate,
           beaverAirportTemplate: bundle.beaverAirportTemplate,
+          beaverAssetsTemplate: bundle.beaverAssetsTemplate,
           cessnaTemplate: bundle.cessnaTemplate,
         };
         this.prevWorldRef = null;
@@ -577,6 +578,7 @@ export class GameRenderer3D {
     if (this.world3d.root.parent) this.scene.remove(this.world3d.root);
     const rebuilt = buildWorld3D(engine.world, this.mats, this.worldExtraAssets);
     this.world3d = rebuilt;
+    engine.terrainCollider = rebuilt.collider;
     this.scene.add(rebuilt.root);
     if (!this.isSoftwareGl) this.renderer.compile(this.scene, this.camera);
   }
@@ -814,10 +816,11 @@ export class GameRenderer3D {
       wr.minigunFlashRight.visible = mgFlash;
     }
 
-    // Sync Colossal Primary Godzilla GLB with exact ground/collapse physics
+    // Sync Colossal Primary Godzilla GLB grounded on real terrain elevation
     const gx = gz.x * s;
     const gzz = gz.y * s;
-    this.gzRoot.position.set(gx, 0, gzz);
+    const gzGround = engine.terrainCollider ? engine.terrainCollider.sampleGround(gx, gzz, 45, 25).y : 0;
+    this.gzRoot.position.set(gx, gzGround, gzz);
     this.gzRoot.rotation.y = -gz.angle;
     this.updateGodzillaAnimation(engine, dt, t);
 
@@ -886,11 +889,11 @@ export class GameRenderer3D {
       this.impactLight.intensity = 0;
     }
 
-    // Subtle stormy midnight lightning (never washes the sky out to daytime blue!)
+    // Stormy twilight lightning flash
     const lf = engine.weather.lightningFlash;
     this.lightningLight.intensity = lf * 2.1;
-    this.scene.background = _color.setHex(lf > 0.25 ? 0x16263b : 0x050b14);
-    (this.scene.fog as THREE.FogExp2).color.setHex(lf > 0.25 ? 0x122236 : 0x060d18);
+    this.scene.background = _color.setHex(lf > 0.25 ? 0x2c4260 : 0x162438);
+    (this.scene.fog as THREE.FogExp2).color.setHex(lf > 0.25 ? 0x263b57 : 0x132033);
 
     if (engine.weather.lightningBolt && lf > 0.08) {
       this.lightningLine.visible = true;
