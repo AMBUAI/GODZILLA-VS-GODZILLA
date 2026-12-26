@@ -54,13 +54,8 @@ export function getPlayableYRangeAtX(x: number): { minY: number; maxY: number } 
  * missing ground hits outside these pads mean open ocean/river water!
  */
 export function isInsidePavedConnectorOrPlaza(x: number, y: number): boolean {
-  // Shared connector boulevard & embankment apron between Intl (1204m) and Beaver (1340m)
-  if (x >= 12040 && x <= 13400 && y >= 1240 && y <= 11200) return true;
-  // South & North stunt plazas (solid concrete embankment)
-  if (x >= 9620 && x <= 12520 && y >= 9000 && y <= 11140) return true;
-  if (x >= 9620 && x <= 12520 && y >= 1240 && y <= 2980) return true;
-  // Repair bay pad
-  if (x >= 12100 && x <= 12520 && y >= 8340 && y <= 8600) return true;
+  // Full solid visible paved connector embankment & ramp plazas (matches connectorEmbankment 1:1)
+  if (x >= 9600 && x <= 13400 && y >= 1120 && y <= 11320) return true;
   // South perimeter road embankment linking International Airport gate to connector
   if (x >= 640 && x <= 13040 && y >= 10920 && y <= 11140) return true;
   return false;
@@ -138,7 +133,7 @@ export function createAirportWorld(): AirportWorld {
     { id: 'gate-2', kind: 'GATE', x: 13080, y: 8080, angle: -Math.PI / 2, radius: 26, hp: 40, maxHp: 40, destroyed: false },
 
     { id: 'ft-1', kind: 'FUEL_TRUCK', x: 12260, y: 6580, angle: 0.15, radius: 28, hp: 40, maxHp: 40, destroyed: false },
-    { id: 'ft-2', kind: 'FUEL_TRUCK', x: 13180, y: 6220, angle: -0.2, radius: 28, hp: 40, maxHp: 40, destroyed: false },
+    { id: 'ft-2', kind: 'FUEL_TRUCK', x: 13180, y: 6560, angle: -0.2, radius: 28, hp: 40, maxHp: 40, destroyed: false },
     { id: 'ft-3', kind: 'FUEL_TRUCK', x: 12260, y: 5080, angle: 0.1, radius: 28, hp: 40, maxHp: 40, destroyed: false },
     { id: 'bus-1', kind: 'BUS', x: 12220, y: 8920, angle: Math.PI / 2, radius: 34, hp: 50, maxHp: 50, destroyed: false },
     { id: 'tv-1', kind: 'TOWER_VAN', x: 13180, y: 7020, angle: 0.2, radius: 24, hp: 30, maxHp: 30, destroyed: false },
@@ -153,8 +148,8 @@ export function createAirportWorld(): AirportWorld {
     { id: 'cr-1', kind: 'CRATE', x: 12260, y: 9180, angle: 0.1, radius: 16, hp: 25, maxHp: 25, destroyed: false },
     { id: 'lg-1', kind: 'LUGGAGE', x: 10740, y: 9260, angle: 0.2, radius: 14, hp: 15, maxHp: 15, destroyed: false },
     { id: 'tr-1', kind: 'TROLLEY', x: 10660, y: 9260, angle: 0.1, radius: 14, hp: 18, maxHp: 18, destroyed: false },
-    { id: 'bar-1', kind: 'BARRIER', x: 12320, y: 5820, angle: Math.PI / 2, radius: 22, hp: 20, maxHp: 20, destroyed: false },
-    { id: 'bar-2', kind: 'BARRIER', x: 13120, y: 5820, angle: Math.PI / 2, radius: 22, hp: 20, maxHp: 20, destroyed: false },
+    { id: 'bar-1', kind: 'BARRIER', x: 12320, y: 5560, angle: Math.PI / 2, radius: 22, hp: 20, maxHp: 20, destroyed: false },
+    { id: 'bar-2', kind: 'BARRIER', x: 13120, y: 5560, angle: Math.PI / 2, radius: 22, hp: 20, maxHp: 20, destroyed: false },
     { id: 'lp-1', kind: 'LIGHT_POLE', x: 12340, y: 4480, angle: 0, radius: 10, hp: 12, maxHp: 12, destroyed: false },
     { id: 'lp-2', kind: 'LIGHT_POLE', x: 13100, y: 4480, angle: 0, radius: 10, hp: 12, maxHp: 12, destroyed: false },
     { id: 'lp-3', kind: 'LIGHT_POLE', x: 12340, y: 7620, angle: 0, radius: 10, hp: 12, maxHp: 12, destroyed: false },

@@ -61,6 +61,15 @@ export interface GameMaterialLibrary {
   hazardBarrier: THREE.MeshStandardMaterial;
   tunnelConcrete: THREE.MeshStandardMaterial;
   floodlightGlow: THREE.MeshBasicMaterial;
+  // Visible Territorial Boundaries, Fences & Bridges
+  chainLinkFence: THREE.MeshStandardMaterial;
+  borderStripe: THREE.MeshBasicMaterial;
+  bridgeDeck: THREE.MeshStandardMaterial;
+  bridgeSteel: THREE.MeshStandardMaterial;
+  gateCyanGlow: THREE.MeshBasicMaterial;
+  gateAmberGlow: THREE.MeshBasicMaterial;
+  gateRedGlow: THREE.MeshBasicMaterial;
+  gateGreenGlow: THREE.MeshBasicMaterial;
 }
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -574,6 +583,88 @@ function createTunnelConcreteTexture(maxAniso: number) {
   return configureTex(c, maxAniso, true, 4, 2);
 }
 
+function createChainLinkFenceTexture(maxAniso: number) {
+  const [c, ctx] = makeCanvas(256, 256);
+  ctx.clearRect(0, 0, 256, 256);
+  // Crisp galvanized diamond wire mesh (alphaTest-friendly bold strokes)
+  ctx.strokeStyle = 'rgba(203, 213, 225, 0.98)';
+  ctx.lineWidth = 6;
+  const step = 32;
+  for (let i = -256; i <= 512; i += step) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i + 256, 256);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(i, 256);
+    ctx.lineTo(i + 256, 0);
+    ctx.stroke();
+  }
+  // Subtle mid horizontal stiffener bar
+  ctx.fillStyle = 'rgba(148, 163, 184, 1)';
+  ctx.fillRect(0, 122, 256, 12);
+  ctx.fillRect(0, 0, 256, 12);
+  ctx.fillRect(0, 244, 256, 12);
+  return configureTex(c, maxAniso, true, 3, 1);
+}
+
+function createBorderStripeTexture(maxAniso: number) {
+  const [c, ctx] = makeCanvas(256, 128);
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, 256, 128);
+  // Bold diagonal red/white no-exit territorial shoulder chevrons
+  for (let x = -128; x < 384; x += 64) {
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath();
+    ctx.moveTo(x, 128);
+    ctx.lineTo(x + 32, 128);
+    ctx.lineTo(x + 68, 0);
+    ctx.lineTo(x + 36, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#e2e8f0';
+    ctx.beginPath();
+    ctx.moveTo(x + 32, 128);
+    ctx.lineTo(x + 64, 128);
+    ctx.lineTo(x + 100, 0);
+    ctx.lineTo(x + 68, 0);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // Inner solid white safety line
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 108, 256, 14);
+  return configureTex(c, maxAniso, true, 1, 1);
+}
+
+function createBridgeDeckTexture(maxAniso: number) {
+  const [c, ctx] = makeCanvas(512, 256);
+  ctx.fillStyle = '#202834';
+  ctx.fillRect(0, 0, 512, 256);
+  // Subtle concrete/asphalt aggregate
+  for (let i = 0; i < 3200; i++) {
+    const v = 26 + Math.floor(Math.random() * 24);
+    ctx.fillStyle = `rgb(${v},${v + 4},${v + 9})`;
+    ctx.fillRect(Math.random() * 512, Math.random() * 256, 2, 2);
+  }
+  // Transverse expansion joints
+  ctx.fillStyle = 'rgba(10,14,20,0.6)';
+  for (let x = 0; x < 512; x += 128) {
+    ctx.fillRect(x, 0, 4, 256);
+  }
+  // Crisp outer white shoulder stripes
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillRect(0, 14, 512, 10);
+  ctx.fillRect(0, 232, 512, 10);
+  // Bold dashed amber centerline along bridge axis (X)
+  ctx.fillStyle = '#f59e0b';
+  for (let x = 16; x < 512; x += 64) {
+    ctx.fillRect(x, 122, 34, 12);
+  }
+  return configureTex(c, maxAniso, true, 1, 1);
+}
+
 export function createMaterialLibrary(renderer: THREE.WebGLRenderer): GameMaterialLibrary {
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
   const textures: THREE.Texture[] = [];
@@ -610,6 +701,9 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): GameMateri
   const coastalTex = trackTex(createCoastalGroundTexture(maxAniso));
   const barrierTex = trackTex(createHazardBarrierTexture(maxAniso));
   const tunnelTex = trackTex(createTunnelConcreteTexture(maxAniso));
+  const chainLinkTex = trackTex(createChainLinkFenceTexture(maxAniso));
+  const borderStripeTex = trackTex(createBorderStripeTexture(maxAniso));
+  const bridgeDeckTex = trackTex(createBridgeDeckTexture(maxAniso));
 
   const groundGrass = trackMat(
     new THREE.MeshStandardMaterial({
@@ -1064,6 +1158,47 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): GameMateri
     })
   );
 
+  const chainLinkFence = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: chainLinkTex,
+      color: 0xcbd5e1,
+      roughness: 0.42,
+      metalness: 0.65,
+      alphaTest: 0.35,
+      side: THREE.DoubleSide,
+    })
+  );
+
+  const borderStripe = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: borderStripeTex,
+      polygonOffset: true,
+      polygonOffsetFactor: -5,
+      polygonOffsetUnits: -5,
+    })
+  );
+
+  const bridgeDeck = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: bridgeDeckTex,
+      roughness: 0.7,
+      metalness: 0.14,
+    })
+  );
+
+  const bridgeSteel = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b4c63,
+      roughness: 0.45,
+      metalness: 0.62,
+    })
+  );
+
+  const gateCyanGlow = trackMat(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+  const gateAmberGlow = trackMat(new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
+  const gateRedGlow = trackMat(new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+  const gateGreenGlow = trackMat(new THREE.MeshBasicMaterial({ color: 0x22c55e }));
+
   return {
     groundGrass,
     asphaltWet,
@@ -1118,6 +1253,14 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): GameMateri
     hazardBarrier,
     tunnelConcrete,
     floodlightGlow,
+    chainLinkFence,
+    borderStripe,
+    bridgeDeck,
+    bridgeSteel,
+    gateCyanGlow,
+    gateAmberGlow,
+    gateRedGlow,
+    gateGreenGlow,
     dispose: () => {
       textures.forEach((t) => t.dispose());
       materials.forEach((m) => m.dispose());

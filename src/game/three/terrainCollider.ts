@@ -4,8 +4,8 @@ import type { StuntLoopVolume, TerrainCollider, TerrainGroundHit, TerrainWallHit
 const GROUND_CELL = 14.0; // meters per spatial grid cell for drivable triangles
 const WALL_CELL = 8.0; // meters per spatial grid cell for vertical wall segments
 const MAX_STEP_UP_DEFAULT = 1.35; // meters — smoothly climbs ramps/curbs without snapping onto roofs
-const CAR_WALL_MIN_CLEAR = 0.42; // ignore tiny floor seams/curbs below 42cm
-const CAR_WALL_MAX_HEIGHT = 1.75; // bumper-to-roof height overlap check
+const CAR_WALL_MIN_CLEAR = 1.15; // ignore low ramp lips, road seams & terrain steps below 1.15m
+const CAR_WALL_MAX_HEIGHT = 2.15; // bumper-to-roof height overlap check
 
 /**
  * Bakes real 3D triangle geometry from both loaded airport GLBs into ultra-fast
@@ -17,6 +17,7 @@ export class AirportTerrainCollider implements TerrainCollider {
   // Flat packed triangle arrays: [ax,ay,az, bx,by,bz, cx,cy,cz, nx,ny,nz] (12 floats per tri)
   private readonly gTris: Float32Array;
   private readonly gIsRamp: Uint8Array;
+  private readonly gIsBridge: Uint8Array;
   private readonly gGrid = new Map<number, number[]>();
 
   // Flat packed wall segment arrays: [x0,z0, x1,z1, minY,maxY] (6 floats per segment)
@@ -32,6 +33,7 @@ export class AirportTerrainCollider implements TerrainCollider {
     this.stuntLoops = stuntLoops;
     const gList: number[] = [];
     const gRampList: number[] = [];
+    const gBridgeList: number[] = [];
     const wList: number[] = [];
 
     const v0 = new THREE.Vector3();
@@ -56,6 +58,7 @@ export class AirportTerrainCollider implements TerrainCollider {
         if (!pos) return;
         const idx = geo.index;
         const isRamp = Boolean(mesh.userData?.isRamp);
+        const isBridge = Boolean(mesh.userData?.isBridge);
         const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
         const mw = mesh.matrixWorld;
 
@@ -94,10 +97,10 @@ export class AirportTerrainCollider implements TerrainCollider {
             nz = -nz;
           }
 
-          const minDriveNy = isRamp ? 0.26 : 0.6;
+          const minDriveNy = isRamp ? 0.22 : 0.44;
           const maxDriveY = isRamp ? 92 : 42;
-          const wallMaxNy = isRamp ? 0.26 : 0.45;
-          const wallMinHeight = isRamp ? 1.2 : 1.1;
+          const wallMaxNy = isRamp ? 0.18 : 0.34;
+          const wallMinHeight = isRamp ? 2.2 : 1.75;
           const wallMaxMinY = isRamp ? 72 : 32;
 
           if (ny >= minDriveNy) {
@@ -106,6 +109,7 @@ export class AirportTerrainCollider implements TerrainCollider {
             const triIdx = gList.length / 12;
             gList.push(v0.x, v0.y, v0.z, v1.x, v1.y, v1.z, v2.x, v2.y, v2.z, nx, ny, nz);
             gRampList.push(isRamp ? 1 : 0);
+            gBridgeList.push(isBridge ? 1 : 0);
 
             const cx0 = Math.floor(Math.min(v0.x, v1.x, v2.x) / GROUND_CELL);
             const cx1 = Math.floor(Math.max(v0.x, v1.x, v2.x) / GROUND_CELL);
@@ -166,6 +170,7 @@ export class AirportTerrainCollider implements TerrainCollider {
 
     this.gTris = Float32Array.from(gList);
     this.gIsRamp = Uint8Array.from(gRampList);
+    this.gIsBridge = Uint8Array.from(gBridgeList);
     this.wSegs = Float32Array.from(wList);
     this.groundTriCount = gList.length / 12;
     this.wallSegCount = wList.length / 6;
@@ -187,10 +192,12 @@ export class AirportTerrainCollider implements TerrainCollider {
 
     const tris = this.gTris;
     const ramps = this.gIsRamp;
+    const bridges = this.gIsBridge;
     const maxAllowed = currentY + maxStepUp;
     let bestY = -Infinity;
     let bestNx = 0, bestNy = 1, bestNz = 0;
     let bestIsRamp = false;
+    let bestIsBridge = false;
 
     for (let i = 0; i < bucket.length; i++) {
       const idx = bucket[i];
@@ -219,13 +226,14 @@ export class AirportTerrainCollider implements TerrainCollider {
         bestNy = tris[o + 10];
         bestNz = tris[o + 11];
         bestIsRamp = ramps[idx] === 1;
+        bestIsBridge = bridges[idx] === 1;
       }
     }
 
     if (bestY === -Infinity) {
-      return { y: 0, nx: 0, ny: 1, nz: 0, hit: false, isRamp: false };
+      return { y: 0, nx: 0, ny: 1, nz: 0, hit: false, isRamp: false, isBridge: false };
     }
-    return { y: bestY, nx: bestNx, ny: bestNy, nz: bestNz, hit: true, isRamp: bestIsRamp };
+    return { y: bestY, nx: bestNx, ny: bestNy, nz: bestNz, hit: true, isRamp: bestIsRamp, isBridge: bestIsBridge };
   }
 
   public resolveWallCircle(

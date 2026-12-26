@@ -11,6 +11,8 @@ export interface TerrainGroundHit {
   hit: boolean;
   /** True if hit triangle belongs to a placed stunt ramp mesh */
   isRamp?: boolean;
+  /** True if hit triangle belongs to a solid bridge deck (prevents accidental bridge crest launch) */
+  isBridge?: boolean;
 }
 
 export interface TerrainWallHit {

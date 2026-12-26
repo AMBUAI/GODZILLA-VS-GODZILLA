@@ -27,6 +27,7 @@ import {
 } from './assetLoader';
 import type { GameMaterialLibrary } from './materials';
 import { buildAircraftModel, buildPropModel, WORLD_SCALE } from './models';
+import { buildPerimeterAndBridges } from './perimeterAndBridges';
 import { AirportTerrainCollider } from './terrainCollider';
 
 export interface WorldExtraAssets {
@@ -838,7 +839,7 @@ export function buildWorld3D(
   // Solid deep retaining embankment foundation beneath the central connector corridor & plazas
   // (extends down to y = -18m so ZERO floating tarmac edges can ever appear from any camera angle!)
   const connectorEmbankment = new THREE.Mesh(
-    new THREE.BoxGeometry(430, 18.0, 1020),
+    new THREE.BoxGeometry(380, 18.0, 1020),
     [
       mats.tunnelConcrete,
       mats.tunnelConcrete,
@@ -848,7 +849,7 @@ export function buildWorld3D(
       mats.tunnelConcrete,
     ]
   );
-  connectorEmbankment.position.set(1175, -9.08, 622);
+  connectorEmbankment.position.set(1150, -9.08, 622);
   connectorEmbankment.receiveShadow = true;
   root.add(connectorEmbankment);
 
@@ -1382,7 +1383,15 @@ export function buildWorld3D(
     colliderRoots.push(rampGroup);
   }
 
-  // Bake FINAL solid 3D triangle collider covering BOTH airports + ALL stunt ramps + 360° loops!
+  // === VISIBLE PERIMETER WALLS, SECURITY FENCES, TERRITORIAL GATES & OVERWATER BRIDGES ===
+  const perimeterBuilt = buildPerimeterAndBridges(mats, baseCollider);
+  root.add(perimeterBuilt.visualGroup);
+  root.add(perimeterBuilt.colliderGroup);
+  if (perimeterBuilt.bridgeCount > 0) {
+    colliderRoots.push(perimeterBuilt.colliderGroup);
+  }
+
+  // Bake FINAL solid 3D triangle collider covering BOTH airports + ALL stunt ramps + 360° loops + ALL solid bridges!
   const collider = colliderRoots.length > 0 ? new AirportTerrainCollider(colliderRoots, stuntLoops) : null;
 
   // === Elevated Inter-Airport Monorail Bridge linking BOTH 1:1 Real 3D Airports ===
@@ -1673,7 +1682,7 @@ export function buildWorld3D(
   const borderBuilt = buildMountainBorder(mats, extraAssets?.heroMountainTemplate);
   const mountainBorderGroup = borderBuilt.group;
   root.add(mountainBorderGroup);
-  beaconLights.push(...borderBuilt.beacons);
+  beaconLights.push(...borderBuilt.beacons, ...perimeterBuilt.beacons);
 
   const portalLights: THREE.Mesh[] = [];
   // North connector highway tunnel portal
@@ -1695,36 +1704,7 @@ export function buildWorld3D(
   root.add(beaverNorthPortal.group);
   portalLights.push(...beaverNorthPortal.amberLights);
 
-  // Concrete Jersey hazard barriers lining the playable north/south connector perimeter
-  const barrierCoords: Array<{ x: number; z: number; rotY: number }> = [];
-  for (let bx = 960; bx <= 1236; bx += 7.5) {
-    barrierCoords.push({ x: bx, z: 129, rotY: 0 });
-    barrierCoords.push({ x: bx, z: 1116, rotY: 0 });
-  }
-  for (let bx = 1308; bx <= 1368; bx += 7.5) {
-    barrierCoords.push({ x: bx, z: 129, rotY: 0 });
-    barrierCoords.push({ x: bx, z: 1116, rotY: 0 });
-  }
-  for (let bx = 1378; bx <= 2015; bx += 9.5) {
-    // Low safety barrier rail tucked in front of Beaver's rocky cliffs
-    if (bx > 1605 && bx < 1675) continue; // tunnel portal covers canyon road mouth
-    barrierCoords.push({ x: bx, z: 173, rotY: 0 });
-  }
-  const barrierInst = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(6.8, 1.8, 1.1),
-    mats.hazardBarrier,
-    barrierCoords.length
-  );
-  barrierCoords.forEach((bc, i) => {
-    dummy.position.set(bc.x, 0.9, bc.z);
-    dummy.rotation.set(0, bc.rotY, 0);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    barrierInst.setMatrixAt(i, dummy.matrix);
-  });
-  barrierInst.instanceMatrix.needsUpdate = true;
-  barrierInst.computeBoundingSphere();
-  root.add(barrierInst);
+  // (Complete visible perimeter walls, security fences, hazard curbs & gateways are built by buildPerimeterAndBridges above!)
 
   // === High-Mast Airport Floodlight Towers along Connector Highway & Ramp Plazas ===
   const mastCoords: Array<[number, number]> = [
