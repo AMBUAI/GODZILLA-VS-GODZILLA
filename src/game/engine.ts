@@ -4,11 +4,12 @@ import {
   getGroundElevation,
   getPlayableYRangeAtX,
   getRampHeightAt,
+  isInsidePavedConnectorOrPlaza,
   PLAYABLE_BOUNDS,
   type AirportWorld,
 } from './airport';
 import { GameAudio } from './audio';
-import type { TerrainCollider } from './terrainTypes';
+import { WATER_SURFACE_Y_M, type StuntLoopVolume, type TerrainCollider } from './terrainTypes';
 import {
   WEAPON_CONFIG,
   type CameraMode,
@@ -330,7 +331,28 @@ export class GodzillaGameEngine {
   private roarThrottle = 0;
   private autoFireHeldGun = false;
   private collisionCooldown = 0;
+  private loopCooldown = 0;
+  private lastSafeX = 12720;
+  private lastSafeY = 8200;
+  private lastSafeZ = 0;
+  private activeLoop: {
+    loop: StuntLoopVolume;
+    theta: number;
+    sign: 1 | -1;
+    latOffset: number;
+    speedMps: number;
+  } | null = null;
   public terrainCollider: TerrainCollider | null = null;
+
+  private isWaterAt(x: number, y: number, z: number): boolean {
+    if (!this.terrainCollider) return false;
+    const hit = this.terrainCollider.sampleGround(x * 0.1, y * 0.1, Math.max(z * 0.1, 4), 12);
+    if (hit.hit) {
+      return hit.y < WATER_SURFACE_Y_M + 1.25;
+    }
+    // Missing ground hit outside paved connector/plaza embankments = open ocean/river water!
+    return !isInsidePavedConnectorOrPlaza(x, y);
+  }
 
   private sampleSurface(x: number, y: number, currentZ: number): {
     groundZ: number;
@@ -340,12 +362,13 @@ export class GodzillaGameEngine {
     ny: number;
     nz: number;
     fromMesh: boolean;
+    isRamp: boolean;
   } {
     const base = getGroundElevation(this.world, x, y, currentZ);
     if (!this.terrainCollider) {
-      return { ...base, nx: 0, ny: 1, nz: 0, fromMesh: false };
+      return { ...base, nx: 0, ny: 1, nz: 0, fromMesh: false, isRamp: false };
     }
-    const meshHit = this.terrainCollider.sampleGround(x * 0.1, y * 0.1, currentZ * 0.1, 1.35);
+    const meshHit = this.terrainCollider.sampleGround(x * 0.1, y * 0.1, currentZ * 0.1, 2.8);
     if (meshHit.hit) {
       const meshZ = meshHit.y * 10;
       if (meshZ >= base.groundZ - 0.5) {
@@ -357,10 +380,11 @@ export class GodzillaGameEngine {
           ny: meshHit.ny,
           nz: meshHit.nz,
           fromMesh: true,
+          isRamp: Boolean(meshHit.isRamp),
         };
       }
     }
-    return { ...base, nx: 0, ny: 1, nz: 0, fromMesh: false };
+    return { ...base, nx: 0, ny: 1, nz: 0, fromMesh: false, isRamp: false };
   }
 
   constructor(audio: GameAudio, settings: GameSettings) {
@@ -497,6 +521,11 @@ export class GodzillaGameEngine {
     this.destroyedTimer = 0;
     this.prevRearLeft.valid = false;
     this.prevRearRight.valid = false;
+    this.activeLoop = null;
+    this.loopCooldown = 0;
+    this.lastSafeX = this.car.x;
+    this.lastSafeY = this.car.y;
+    this.lastSafeZ = this.car.z;
     this.audio.playGodzillaRoar();
   }
 
@@ -620,6 +649,109 @@ export class GodzillaGameEngine {
     c.backfireTimer = Math.max(0, c.backfireTimer - dt);
     c.shiftTimer = Math.max(0, c.shiftTimer - dt);
     this.collisionCooldown = Math.max(0, this.collisionCooldown - dt);
+    this.loopCooldown = Math.max(0, this.loopCooldown - dt);
+
+    // 360-degree vertical stunt loop riding (for circle_ramp, round_shape_ramp, and tony_hawks_loop_ramp!)
+    if (this.activeLoop) {
+      const al = this.activeLoop;
+      const loop = al.loop;
+      const accel = input.throttle > 0.1 ? 14 : -4;
+      al.speedMps = clamp(al.speedMps + accel * dt, 26, 68);
+      al.latOffset = clamp(al.latOffset + input.steering * 6.5 * dt, -loop.halfWidth * 0.72, loop.halfWidth * 0.72);
+      const dTheta = (al.speedMps / Math.max(4, loop.radius)) * dt;
+      al.theta += dTheta;
+
+      const tDirX = loop.dirX * al.sign;
+      const tDirZ = loop.dirZ * al.sign;
+      const rightX = -tDirZ;
+      const rightZ = tDirX;
+      // Gentle corkscrew lateral shift so entry and exit tracks never collide!
+      const spiral = Math.sin(al.theta * 0.5) * Math.min(2.2, loop.halfWidth * 0.25) * al.sign;
+      const along = Math.sin(al.theta) * loop.radius;
+      const height = loop.baseY + (1 - Math.cos(al.theta)) * loop.radius;
+
+      c.x = (loop.x + tDirX * along + rightX * (al.latOffset + spiral)) * 10;
+      c.y = (loop.z + tDirZ * along + rightZ * (al.latOffset + spiral)) * 10;
+      c.z = Math.max(0, height * 10);
+      c.vz = 0;
+      c.angle = Math.atan2(tDirZ, tDirX);
+      c.loopPitch = al.theta;
+      c.inLoop = true;
+      c.bodyPitch = 0;
+      c.bodyRoll = 0;
+      c.onElevatedDeck = true;
+      c.vx = tDirX * al.speedMps * 10;
+      c.vy = tDirZ * al.speedMps * 10;
+      c.signedSpeed = al.speedMps * 10;
+      c.speedKmh = Math.min(MAX_SPEED_KMH, al.speedMps * 3.6);
+      c.rpm = clamp(5200 + input.throttle * 2600, 4800, 8200);
+
+      if (al.theta >= Math.PI * 2) {
+        // Exit loop with a clean boost & stunt bonus!
+        const exitSpeed = Math.max(al.speedMps, 40) * 10;
+        c.vx = tDirX * exitSpeed;
+        c.vy = tDirZ * exitSpeed;
+        c.z = Math.max(0, loop.baseY * 10);
+        c.inLoop = false;
+        c.loopPitch = 0;
+        c.totalDriftScore += 150;
+        this.screenShake = Math.max(this.screenShake, 5.2);
+        this.audio.playGearShift();
+        for (let k = 0; k < 10; k++) {
+          this.particles.push({
+            x: c.x + (Math.random() - 0.5) * 20,
+            y: c.y + (Math.random() - 0.5) * 20,
+            z: c.z + 8,
+            vx: -tDirX * (60 + Math.random() * 80) + (Math.random() - 0.5) * 40,
+            vy: -tDirZ * (60 + Math.random() * 80) + (Math.random() - 0.5) * 40,
+            vz: 40 + Math.random() * 50,
+            size: 6,
+            color: '#38bdf8',
+            alpha: 0.9,
+            life: 0,
+            maxLife: 0.48,
+            kind: 'SPARK',
+          });
+        }
+        this.activeLoop = null;
+        this.loopCooldown = 1.4;
+      }
+      return;
+    }
+    c.inLoop = false;
+    c.loopPitch = 0;
+
+    // Check entry into any 360-degree vertical stunt loop!
+    // Require straight-on entry at speed through the loop mouth (never sideways from the middle!)
+    if (this.loopCooldown <= 0 && this.terrainCollider?.stuntLoops && c.speedKmh >= 55) {
+      const carWmX = c.x * 0.1;
+      const carWmZ = c.y * 0.1;
+      const carWmY = c.z * 0.1;
+      const fwdX = Math.cos(c.angle);
+      const fwdZ = Math.sin(c.angle);
+      for (const lp of this.terrainCollider.stuntLoops) {
+        if (Math.abs(carWmY - lp.baseY) > 2.6) continue;
+        const dx = carWmX - lp.x;
+        const dz = carWmZ - lp.z;
+        const along = dx * lp.dirX + dz * lp.dirZ;
+        const lat = dx * -lp.dirZ + dz * lp.dirX;
+        if (Math.abs(along) < Math.min(8.5, lp.entryDist) && Math.abs(lat) < lp.halfWidth * 0.72) {
+          const align = fwdX * lp.dirX + fwdZ * lp.dirZ;
+          if (Math.abs(align) >= 0.74) {
+            this.activeLoop = {
+              loop: lp,
+              theta: 0.04,
+              sign: align >= 0 ? 1 : -1,
+              latOffset: clamp(lat * (align >= 0 ? 1 : -1), -lp.halfWidth * 0.58, lp.halfWidth * 0.58),
+              speedMps: Math.max(34, c.speedKmh / 3.6),
+            };
+            this.audio.playGearShift();
+            this.screenShake = Math.max(this.screenShake, 3.0);
+            return;
+          }
+        }
+      }
+    }
 
     // Windshield wipers oscillate continuously in storm rain
     const wiperSpeed = 2.6 + this.weather.rainIntensity * 2.8;
@@ -942,27 +1074,83 @@ export class GodzillaGameEngine {
 
     let refZ = c.z;
     let lastOnRamp = elev.onRamp;
+    let lastOnMeshRamp = elev.isRamp;
     let lastWasDeck = elev.onDeck;
     let lastSlopeVz = 0;
+    let prevStepX = c.x;
+    let prevStepY = c.y;
 
     for (let s = 0; s < substeps; s++) {
+      prevStepX = c.x;
+      prevStepY = c.y;
       c.x += stepX;
       c.y += stepY;
       this.enforcePlayableCarBorder();
       this.resolveCarCollisions(refZ);
       this.enforcePlayableCarBorder();
 
+      // Prevent driving onto/over water when grounded!
+      if (!airborne && this.isWaterAt(c.x, c.y, refZ)) {
+        const pushX = prevStepX - c.x;
+        const pushY = prevStepY - c.y;
+        const pushLen = Math.hypot(pushX, pushY);
+        c.x = this.isWaterAt(prevStepX, prevStepY, refZ) ? this.lastSafeX : prevStepX;
+        c.y = this.isWaterAt(prevStepX, prevStepY, refZ) ? this.lastSafeY : prevStepY;
+        if (pushLen > 0.01) {
+          this.applyCarImpact(pushX / pushLen, pushY / pushLen, 0.35, 0.72, 0, c.x, c.y);
+        } else {
+          c.vx *= -0.25;
+          c.vy *= -0.25;
+        }
+        this.particles.push({
+          x: c.x,
+          y: c.y,
+          z: Math.max(c.z, WATER_SURFACE_Y_M * 10 + 4),
+          vx: (Math.random() - 0.5) * 45,
+          vy: (Math.random() - 0.5) * 45,
+          vz: 55 + Math.random() * 40,
+          size: 16,
+          color: '#7dd3fc',
+          alpha: 0.72,
+          life: 0,
+          maxLife: 0.42,
+          kind: 'SMOKE',
+        });
+        continue;
+      }
+
       const stepElev = this.sampleSurface(c.x, c.y, refZ);
 
       if (!airborne) {
-        if (stepElev.groundZ < refZ - 5) {
-          // Just drove OFF the lip of a ramp or the edge of an elevated building rooftop!
-          const launchKmh = Math.hypot(c.vx, c.vy) / WORLD_SPEED_PER_KMH;
+        if (stepElev.groundZ < refZ - 14) {
+          // Look ahead along velocity if on a real GLB ramp so triangle seams/crest kinks
+          // in the MIDDLE of a ramp NEVER trigger a premature launch!
+          const vLen = Math.hypot(c.vx, c.vy);
+          let bridgedRamp = false;
+          if (lastOnMeshRamp && vLen > 5) {
+            const dirX = c.vx / vLen;
+            const dirY = c.vy / vLen;
+            for (const lookDist of [9, 18, 28]) {
+              const probe = this.sampleSurface(c.x + dirX * lookDist, c.y + dirY * lookDist, refZ + 6);
+              if (probe.isRamp && probe.groundZ >= refZ - 16) {
+                // Ramp continues ahead — smoothly bridge across the tiny seam instead of jumping!
+                const blendedZ = refZ + (probe.groundZ - refZ) * 0.25;
+                refZ = blendedZ;
+                c.z = blendedZ;
+                c.onElevatedDeck = true;
+                bridgedRamp = true;
+                break;
+              }
+            }
+          }
+          if (bridgedRamp) continue;
+
+          // Genuine lip exit (ramp end, crest launch, or rooftop edge!)
+          const launchKmh = vLen / WORLD_SPEED_PER_KMH;
           if (lastOnRamp && lastOnRamp.isJump) {
             if (launchKmh >= 35) {
-              // Crazy stunt ramp launch! Soars over parked planes & eye-to-eye with Godzilla!
               const boost = 115 + launchKmh * 0.94;
-              c.vz = Math.max(lastSlopeVz * 1.65, boost);
+              c.vz = Math.max(lastSlopeVz * 1.45, boost);
               this.screenShake = Math.max(this.screenShake, 4.5);
               this.audio.playGearShift();
               this.particles.push({
@@ -982,9 +1170,13 @@ export class GodzillaGameEngine {
             } else {
               c.vz = Math.max(20, lastSlopeVz * 0.5);
             }
-          } else if (lastWasDeck && refZ >= 45) {
-            // Epic rooftop / overpass launch! Driving off Sky Deck, Parking P1/P2 or Overpass sends you flying!
-            c.vz = launchKmh >= 40 ? Math.max(95, launchKmh * 0.85) : 0;
+          } else if (lastOnMeshRamp && lastSlopeVz > 38 && launchKmh >= 42) {
+            // Smooth, exhilarating launch strictly off the real end/top lip of a 3D stunt ramp!
+            c.vz = Math.max(lastSlopeVz * 1.25, 88 + launchKmh * 0.7);
+            this.screenShake = Math.max(this.screenShake, 3.4);
+          } else if (lastWasDeck && refZ >= 45 && !lastOnMeshRamp) {
+            // Epic rooftop / overpass launch!
+            c.vz = launchKmh >= 40 ? Math.max(92, launchKmh * 0.82) : 0;
             if (c.vz > 90) {
               this.screenShake = Math.max(this.screenShake, 3.8);
               this.particles.push({
@@ -1002,41 +1194,85 @@ export class GodzillaGameEngine {
                 kind: 'SMOKE',
               });
             }
-          } else if (lastSlopeVz > 35 && launchKmh >= 55) {
-            c.vz = lastSlopeVz * 1.15;
           } else {
             c.vz = 0;
           }
           airborne = true;
           c.onElevatedDeck = false;
-          // Integrate first substep of airborne arc immediately (NEVER snap c.z back to 0!)
           c.vz -= GRAVITY * subDt;
           c.z = Math.max(stepElev.groundZ, refZ + c.vz * subDt);
           refZ = c.z;
         } else {
-          // Staying on ground, ramp slope, or elevated rooftop
-          const climbVz = (stepElev.groundZ - refZ) / Math.max(0.0005, subDt);
-          if ((stepElev.onRamp || stepElev.fromMesh) && climbVz > 0) {
-            lastSlopeVz = Math.max(lastSlopeVz, Math.min(260, climbVz));
+          // Staying solidly glued to ground, ramp curve, or rooftop!
+          const deltaZ = stepElev.groundZ - refZ;
+          const climbVz = deltaZ / Math.max(0.0005, subDt);
+          if ((stepElev.onRamp || stepElev.isRamp) && stepElev.ny < 0.985) {
+            if (climbVz > 8) {
+              // Smoothly blend uphill velocity so facet micro-bumps never spike launch force
+              const clamped = Math.min(230, climbVz);
+              lastSlopeVz = lastSlopeVz === 0 ? clamped : lastSlopeVz * 0.55 + clamped * 0.45;
+            } else if (climbVz < -12) {
+              // Going downhill on a curved/arch ramp decays launch intent so car hugs the descent!
+              lastSlopeVz *= 0.65;
+            }
+          } else if (!stepElev.isRamp) {
+            lastSlopeVz *= 0.82;
           }
           lastOnRamp = stepElev.onRamp;
+          lastOnMeshRamp = stepElev.isRamp;
           lastWasDeck = stepElev.onDeck;
           refZ = stepElev.groundZ;
           c.z = stepElev.groundZ;
           c.onElevatedDeck = stepElev.onDeck;
+          // Record latest verified dry-land non-ramp position for water recovery!
+          if (!stepElev.isRamp && stepElev.groundZ > (WATER_SURFACE_Y_M + 1.5) * 10 && !this.isWaterAt(c.x, c.y, c.z)) {
+            this.lastSafeX = c.x;
+            this.lastSafeY = c.y;
+            this.lastSafeZ = c.z;
+          }
         }
       } else {
         // Airborne gravity arc inside substeps for crisp mid-air collisions & landings
         c.vz -= GRAVITY * subDt;
         c.z += c.vz * subDt;
         refZ = c.z;
-        if (c.z <= stepElev.groundZ && c.vz <= 0) {
+        const waterZ = (WATER_SURFACE_Y_M + 0.6) * 10;
+        const hitWater = (c.z <= waterZ) || (c.z <= stepElev.groundZ && c.vz <= 0 && this.isWaterAt(c.x, c.y, c.z));
+        if (hitWater) {
+          // Splash bounce straight back onto nearest dry shoreline — NEVER float/drive on water!
+          c.x = this.lastSafeX;
+          c.y = this.lastSafeY;
+          c.z = Math.max(0, this.lastSafeZ);
+          refZ = c.z;
+          c.vx *= 0.25;
+          c.vy *= 0.25;
+          c.vz = 0;
+          airborne = false;
+          this.screenShake = Math.max(this.screenShake, 4.2);
+          for (let k = 0; k < 8; k++) {
+            this.particles.push({
+              x: c.x + (Math.random() - 0.5) * 28,
+              y: c.y + (Math.random() - 0.5) * 28,
+              z: c.z + 10,
+              vx: (Math.random() - 0.5) * 70,
+              vy: (Math.random() - 0.5) * 70,
+              vz: 65 + Math.random() * 55,
+              size: 18,
+              color: '#7dd3fc',
+              alpha: 0.78,
+              life: 0,
+              maxLife: 0.5,
+              kind: 'SMOKE',
+            });
+          }
+        } else if (c.z <= stepElev.groundZ && c.vz <= 0) {
           const dropVz = Math.abs(c.vz);
           c.z = stepElev.groundZ;
           refZ = stepElev.groundZ;
           c.vz = 0;
           airborne = false;
           lastOnRamp = stepElev.onRamp;
+          lastOnMeshRamp = stepElev.isRamp;
           lastWasDeck = stepElev.onDeck;
           c.onElevatedDeck = stepElev.onDeck;
           if (dropVz > 110) {

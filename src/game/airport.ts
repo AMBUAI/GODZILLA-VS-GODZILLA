@@ -47,6 +47,25 @@ export function getPlayableYRangeAtX(x: number): { minY: number; maxY: number } 
   };
 }
 
+/**
+ * True when (x, y) in engine units lies on the solid paved connector boulevard,
+ * south/north stunt plazas, south perimeter road, or repair bay embankment.
+ * Outside these pads, ground height strictly comes from real GLB airport meshes;
+ * missing ground hits outside these pads mean open ocean/river water!
+ */
+export function isInsidePavedConnectorOrPlaza(x: number, y: number): boolean {
+  // Shared connector boulevard & embankment apron between Intl (1204m) and Beaver (1340m)
+  if (x >= 12040 && x <= 13400 && y >= 1240 && y <= 11200) return true;
+  // South & North stunt plazas (solid concrete embankment)
+  if (x >= 9620 && x <= 12520 && y >= 9000 && y <= 11140) return true;
+  if (x >= 9620 && x <= 12520 && y >= 1240 && y <= 2980) return true;
+  // Repair bay pad
+  if (x >= 12100 && x <= 12520 && y >= 8340 && y <= 8600) return true;
+  // South perimeter road embankment linking International Airport gate to connector
+  if (x >= 640 && x <= 13040 && y >= 10920 && y <= 11140) return true;
+  return false;
+}
+
 export interface AirportWorld {
   zones: AirportZone[];
   buildings: AirportBuilding[];
@@ -79,12 +98,9 @@ export function createAirportWorld(): AirportWorld {
   // the real 3D triangle meshes of BOTH airports via AirportTerrainCollider.
   const buildings: AirportBuilding[] = [];
 
-  // Starter jump ramps tucked neatly on the south & north plazas (center sightline wide open!)
-  const ramps: AirportRamp[] = [
-    { id: 'jump-s1', x: 11320, y: 10180, w: 260, h: 180, direction: 'E', startZ: 0, endZ: 88, isJump: true },
-    { id: 'jump-s2', x: 10240, y: 10180, w: 260, h: 180, direction: 'W', startZ: 0, endZ: 84, isJump: true },
-    { id: 'jump-n1', x: 11260, y: 2040, w: 260, h: 180, direction: 'E', startZ: 0, endZ: 84, isJump: true },
-  ];
+  // All stunt ramps & loops are real compressed 3D GLB models built in world3d.ts
+  // (no legacy wedge ramps overlapping the plazas or stunt loops!).
+  const ramps: AirportRamp[] = [];
 
   // 1:1 Human-Scale Extracted GLB Aircraft Fleet parked neatly on the open plazas
   const aircraft: AirportAircraft[] = [
@@ -164,6 +180,16 @@ export function createAirportWorld(): AirportWorld {
       destroyed: false,
     });
   });
+
+  // Remaining real Beaver County GLB props (kiosks, shrubs & potted plants) framing plazas
+  props.push(
+    { id: 'kiosk-1', kind: 'KIOSK', x: 12330, y: 8680, angle: Math.PI / 2, radius: 22, hp: 50, maxHp: 50, destroyed: false },
+    { id: 'kiosk-2', kind: 'KIOSK', x: 13110, y: 8680, angle: -Math.PI / 2, radius: 22, hp: 50, maxHp: 50, destroyed: false },
+    { id: 'plant-1', kind: 'PLANT', x: 12380, y: 7820, angle: 0.4, radius: 10, hp: 20, maxHp: 20, destroyed: false },
+    { id: 'plant-2', kind: 'PLANT', x: 13060, y: 7820, angle: 1.9, radius: 10, hp: 20, maxHp: 20, destroyed: false },
+    { id: 'shrub-1', kind: 'SHRUB', x: 12310, y: 3620, angle: 0.6, radius: 14, hp: 25, maxHp: 25, destroyed: false },
+    { id: 'shrub-2', kind: 'SHRUB', x: 13130, y: 3620, angle: 2.1, radius: 14, hp: 25, maxHp: 25, destroyed: false }
+  );
 
   // Clean blue/red/white lights framing the 44m connector highway
   const lights: RunwayLight[] = [];

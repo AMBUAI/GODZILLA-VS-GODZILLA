@@ -430,6 +430,12 @@ export class GameRenderer3D {
           beaverAirportTemplate: bundle.beaverAirportTemplate,
           beaverAssetsTemplate: bundle.beaverAssetsTemplate,
           cessnaTemplate: bundle.cessnaTemplate,
+          heroMountainTemplate: bundle.heroMountainTemplate,
+          asphalt8RampsTemplate: bundle.asphalt8RampsTemplate,
+          carRacingRampTemplate: bundle.carRacingRampTemplate,
+          circleRampTemplate: bundle.circleRampTemplate,
+          roundShapeRampTemplate: bundle.roundShapeRampTemplate,
+          tonyHawksLoopTemplate: bundle.tonyHawksLoopTemplate,
         };
         this.prevWorldRef = null;
 
@@ -746,12 +752,18 @@ export class GameRenderer3D {
     this.carRoot.rotation.y = -car.angle;
 
     const rollX = THREE.MathUtils.clamp(car.bodyRoll * 0.42, -0.22, 0.22);
-    const pitchZ = THREE.MathUtils.clamp(car.bodyPitch * 0.52, -0.48, 0.52);
-    this.carBodyGroup.rotation.x = rollX;
+    const loopPitch = car.loopPitch ?? 0;
+    const pitchZ = car.inLoop
+      ? loopPitch
+      : THREE.MathUtils.clamp(car.bodyPitch * 0.52, -0.48, 0.52);
+    this.carBodyGroup.rotation.x = car.inLoop ? 0 : rollX;
     this.carBodyGroup.rotation.z = pitchZ;
     // Lift chassis pivot by the vertical drop of the lowest tilted bumper/wheel corner so nothing sinks into tarmac
-    const bumperDrop = Math.sin(Math.abs(pitchZ)) * 2.15 + Math.sin(Math.abs(rollX)) * 0.9;
+    const bumperDrop = car.inLoop
+      ? 0.68
+      : Math.sin(Math.abs(pitchZ)) * 2.15 + Math.sin(Math.abs(rollX)) * 0.9;
     this.carBodyGroup.position.y = Math.max(0, bumperDrop);
+    this.carContactShadow.visible = !car.inLoop;
     this.carContactShadow.position.y = Math.max(-cy + 0.05, 0.04);
     const altScale = 1 + Math.min(1.6, car.z / 160);
     this.carContactShadow.scale.set(altScale, altScale, 1);

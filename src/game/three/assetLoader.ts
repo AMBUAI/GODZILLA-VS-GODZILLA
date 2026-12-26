@@ -87,6 +87,12 @@ export interface GameAssetBundle {
   beaverAirportTemplate: THREE.Group;
   beaverAssetsTemplate: THREE.Group;
   cessnaTemplate: THREE.Group;
+  heroMountainTemplate: THREE.Group;
+  asphalt8RampsTemplate: THREE.Group;
+  carRacingRampTemplate: THREE.Group;
+  circleRampTemplate: THREE.Group;
+  roundShapeRampTemplate: THREE.Group;
+  tonyHawksLoopTemplate: THREE.Group;
 }
 
 const MODEL_PATHS = {
@@ -100,6 +106,12 @@ const MODEL_PATHS = {
   beaverAirport: '/models/beaver_county_airport.glb',
   beaverAssets: '/models/beaver_assets.glb',
   cessna: '/models/cesna_airplane.glb',
+  heroMountain: '/models/hero_mountain.glb',
+  asphalt8Ramps: '/models/asphalt_8_ramps.glb',
+  carRacingRamp: '/models/car_racing_ramp.glb',
+  circleRamp: '/models/circle_ramp.glb',
+  roundShapeRamp: '/models/round_shape_ramp_racing_ramp.glb',
+  tonyHawksLoop: '/models/tony_hawks_loop_ramp_low_poly_game_asset.glb',
 } as const;
 
 let cachedBundlePromise: Promise<GameAssetBundle> | null = null;
@@ -145,18 +157,30 @@ export function loadGameAssets(
     beaverAirport: 0,
     beaverAssets: 0,
     cessna: 0,
+    heroMountain: 0,
+    asphalt8Ramps: 0,
+    carRacingRamp: 0,
+    circleRamp: 0,
+    roundShapeRamp: 0,
+    tonyHawksLoop: 0,
   };
   const weights: Record<string, number> = {
-    r32: 0.1,
-    minigun: 0.08,
-    godzilla: 0.21,
-    driver: 0.07,
-    landmine: 0.03,
-    roofGun: 0.03,
-    intlAirport: 0.3,
-    beaverAirport: 0.09,
+    r32: 0.08,
+    minigun: 0.07,
+    godzilla: 0.16,
+    driver: 0.06,
+    landmine: 0.02,
+    roofGun: 0.02,
+    intlAirport: 0.24,
+    beaverAirport: 0.07,
     beaverAssets: 0.04,
-    cessna: 0.05,
+    cessna: 0.03,
+    heroMountain: 0.04,
+    asphalt8Ramps: 0.03,
+    carRacingRamp: 0.04,
+    circleRamp: 0.02,
+    roundShapeRamp: 0.03,
+    tonyHawksLoop: 0.05,
   };
 
   const emit = (label: string) => {
@@ -190,8 +214,18 @@ export function loadGameAssets(
     loadOne('beaverAirport', 'LOADING BEAVER AIRFIELD'),
     loadOne('beaverAssets', 'LOADING AIRPORT FLEET & PROPS'),
     loadOne('cessna', 'LOADING CESSNA FLEET'),
+    loadOne('heroMountain', 'LOADING MOUNTAINS'),
+    loadOne('asphalt8Ramps', 'LOADING ASPHALT 8 RAMPS'),
+    loadOne('carRacingRamp', 'LOADING RACING ARCH RAMPS'),
+    loadOne('circleRamp', 'LOADING CIRCLE LOOP RAMPS'),
+    loadOne('roundShapeRamp', 'LOADING ROUND LOOP RAMPS'),
+    loadOne('tonyHawksLoop', 'LOADING MEGA LOOP RAMPS'),
   ])
-    .then(([r32, minigun, godzilla, driver, landmine, roofGun, intlAirport, beaverAirport, beaverAssets, cessna]) => {
+    .then(([
+      r32, minigun, godzilla, driver, landmine, roofGun,
+      intlAirport, beaverAirport, beaverAssets, cessna, heroMountain,
+      asphalt8Ramps, carRacingRamp, circleRamp, roundShapeRamp, tonyHawksLoop,
+    ]) => {
       onProgress?.(100, 'READY');
       return {
         r32Template: r32.scene,
@@ -205,6 +239,12 @@ export function loadGameAssets(
         beaverAirportTemplate: beaverAirport.scene,
         beaverAssetsTemplate: beaverAssets.scene,
         cessnaTemplate: cessna.scene,
+        heroMountainTemplate: heroMountain.scene,
+        asphalt8RampsTemplate: asphalt8Ramps.scene,
+        carRacingRampTemplate: carRacingRamp.scene,
+        circleRampTemplate: circleRamp.scene,
+        roundShapeRampTemplate: roundShapeRamp.scene,
+        tonyHawksLoopTemplate: tonyHawksLoop.scene,
       };
     })
     .catch((err) => {
@@ -1122,3 +1162,300 @@ export function instantiateCessna(template: THREE.Group): THREE.Group {
   clone.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
   return pivot;
 }
+
+export interface HeroMountainPart {
+  geometry: THREE.BufferGeometry;
+  material: THREE.MeshStandardMaterial;
+}
+
+/**
+ * Extracts the single joined mesh from hero_mountain.glb, bakes its Y-up world transform,
+ * centers XZ at 0, shifts its base flush to y = 0, and normalizes to radius 1 (XZ in [-1, 1])
+ * and height 1 (Y in [0, 1]) so varied InstancedMesh scales map directly to real meters.
+ */
+export function extractHeroMountainPart(template: THREE.Group): HeroMountainPart | null {
+  template.updateMatrixWorld(true);
+  let targetMesh: THREE.Mesh | null = null;
+  template.traverse((child) => {
+    if (!targetMesh && (child as THREE.Mesh).isMesh) {
+      targetMesh = child as THREE.Mesh;
+    }
+  });
+  if (!targetMesh) return null;
+
+  const mesh = targetMesh as THREE.Mesh;
+  const srcGeo = mesh.geometry;
+  const srcPos = srcGeo.attributes.position;
+  const srcUv = srcGeo.attributes.uv;
+  if (!srcPos) return null;
+
+  // Dequantize normalized Int16/Uint16/Int8 Meshopt attributes into clean Float32 buffers
+  // before applying non-uniform matrix scaling (prevents Int16 clamping & black Int8 normals!).
+  const vCount = srcPos.count;
+  const fPos = new Float32Array(vCount * 3);
+  const tmp = new THREE.Vector3();
+  const box = new THREE.Box3();
+  for (let i = 0; i < vCount; i++) {
+    tmp.set(srcPos.getX(i), srcPos.getY(i), srcPos.getZ(i)).applyMatrix4(mesh.matrixWorld);
+    fPos[i * 3] = tmp.x;
+    fPos[i * 3 + 1] = tmp.y;
+    fPos[i * 3 + 2] = tmp.z;
+    box.expandByPoint(tmp);
+  }
+
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+
+  const sx = 2 / Math.max(0.001, size.x);
+  const sy = 1 / Math.max(0.001, size.y);
+  const sz = 2 / Math.max(0.001, size.z);
+  for (let i = 0; i < vCount; i++) {
+    fPos[i * 3] = (fPos[i * 3] - center.x) * sx;
+    fPos[i * 3 + 1] = (fPos[i * 3 + 1] - box.min.y) * sy;
+    fPos[i * 3 + 2] = (fPos[i * 3 + 2] - center.z) * sz;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(fPos, 3));
+  if (srcUv) {
+    const fUv = new Float32Array(vCount * 2);
+    for (let i = 0; i < vCount; i++) {
+      fUv[i * 2] = srcUv.getX(i);
+      fUv[i * 2 + 1] = srcUv.getY(i);
+    }
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(fUv, 2));
+  }
+  if (srcGeo.index) {
+    const idxArr = new Uint32Array(srcGeo.index.count);
+    for (let i = 0; i < srcGeo.index.count; i++) idxArr[i] = srcGeo.index.getX(i);
+    geometry.setIndex(new THREE.BufferAttribute(idxArr, 1));
+  }
+
+  geometry.computeVertexNormals();
+  // Ensure mountain winding normals point skyward (+Y) so DoubleSide never shades dark
+  const norm = geometry.attributes.normal;
+  let sumNy = 0;
+  for (let i = 0; i < norm.count; i++) sumNy += norm.getY(i);
+  if (sumNy < 0 && geometry.index) {
+    const arr = geometry.index.array as Uint32Array;
+    for (let i = 0; i < arr.length; i += 3) {
+      const t = arr[i + 1];
+      arr[i + 1] = arr[i + 2];
+      arr[i + 2] = t;
+    }
+    geometry.index.needsUpdate = true;
+    geometry.computeVertexNormals();
+  }
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+
+  const rawMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+  const material = new THREE.MeshStandardMaterial({
+    name: 'hero_mountain_mat',
+    map: rawMat.map || null,
+    normalMap: rawMat.normalMap || null,
+    normalScale: new THREE.Vector2(0.75, 0.75),
+    roughnessMap: null,
+    metalnessMap: null,
+    aoMap: null,
+    color: 0xffffff,
+    metalness: 0.0,
+    roughness: 0.88,
+    envMapIntensity: 0.95,
+    side: THREE.DoubleSide,
+    fog: true,
+  });
+
+  return { geometry, material };
+}
+
+export interface RampTemplatePart {
+  geometry: THREE.BufferGeometry;
+  material: THREE.MeshStandardMaterial;
+}
+
+/**
+ * Safely dequantizes a Meshopt-compressed GLB mesh into a clean Float32 BufferGeometry
+ * baked into world space, preserving full-resolution PBR maps and fixing DoubleSide shading.
+ */
+function bakeRampMeshToPart(mesh: THREE.Mesh, bakeMatrix: THREE.Matrix4): RampTemplatePart | null {
+  const srcGeo = mesh.geometry;
+  const srcPos = srcGeo.attributes.position;
+  if (!srcPos) return null;
+  const srcUv = srcGeo.attributes.uv;
+  const vCount = srcPos.count;
+
+  const fPos = new Float32Array(vCount * 3);
+  const tmp = new THREE.Vector3();
+  for (let i = 0; i < vCount; i++) {
+    tmp.set(srcPos.getX(i), srcPos.getY(i), srcPos.getZ(i)).applyMatrix4(bakeMatrix);
+    fPos[i * 3] = tmp.x;
+    fPos[i * 3 + 1] = tmp.y;
+    fPos[i * 3 + 2] = tmp.z;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(fPos, 3));
+  if (srcUv) {
+    const fUv = new Float32Array(vCount * 2);
+    for (let i = 0; i < vCount; i++) {
+      fUv[i * 2] = srcUv.getX(i);
+      fUv[i * 2 + 1] = srcUv.getY(i);
+    }
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(fUv, 2));
+  }
+  if (srcGeo.index) {
+    const idxArr = new Uint32Array(srcGeo.index.count);
+    for (let i = 0; i < srcGeo.index.count; i++) idxArr[i] = srcGeo.index.getX(i);
+    geometry.setIndex(new THREE.BufferAttribute(idxArr, 1));
+  }
+  geometry.computeVertexNormals();
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+
+  const rawMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+  const isEmissiveLamp = /lamp/i.test(rawMat?.name || mesh.name);
+  const material = new THREE.MeshStandardMaterial({
+    name: rawMat?.name || mesh.name,
+    color: rawMat?.color ? rawMat.color.clone() : new THREE.Color(0xffffff),
+    map: rawMat?.map || null,
+    normalMap: rawMat?.normalMap || null,
+    emissive: isEmissiveLamp ? new THREE.Color(0xfff3c4) : (rawMat?.emissive ? rawMat.emissive.clone() : new THREE.Color(0x000000)),
+    emissiveMap: rawMat?.emissiveMap || null,
+    emissiveIntensity: isEmissiveLamp ? 1.8 : (rawMat?.emissiveIntensity || 0),
+    roughness: isEmissiveLamp ? 0.25 : 0.72,
+    metalness: /metal|wire/i.test(rawMat?.name || mesh.name) ? 0.35 : 0.08,
+    envMapIntensity: 0.9,
+    side: THREE.DoubleSide,
+  });
+
+  return { geometry, material };
+}
+
+export interface NormalizedRampPrototype {
+  parts: RampTemplatePart[];
+  size: THREE.Vector3;
+}
+
+/**
+ * Extracts and centers a standalone ramp GLB (optionally filtering out unwanted meshes
+ * such as ground planes or building walls from Tony Hawk's loop scene), normalized to
+ * bottom-center pivot (min.y = 0, XZ centered at 0) with baked Float32 vertices.
+ */
+export function extractRampPrototype(
+  template: THREE.Group,
+  opts?: { includePattern?: RegExp; excludePattern?: RegExp; targetSize?: [number, number, number]; rotY?: number }
+): NormalizedRampPrototype | null {
+  template.updateMatrixWorld(true);
+  const parts: RampTemplatePart[] = [];
+  const rawBox = new THREE.Box3();
+  const rotM = new THREE.Matrix4().makeRotationY(opts?.rotY ?? 0);
+  const combined = new THREE.Matrix4();
+
+  template.traverse((child) => {
+    if (!(child as THREE.Mesh).isMesh) return;
+    const mesh = child as THREE.Mesh;
+    const label = `${mesh.name} ${mesh.parent?.name || ''}`;
+    if (opts?.excludePattern && opts.excludePattern.test(label)) return;
+    if (opts?.includePattern && !opts.includePattern.test(label)) return;
+    combined.multiplyMatrices(rotM, mesh.matrixWorld);
+    const part = bakeRampMeshToPart(mesh, combined);
+    if (!part) return;
+    part.geometry.computeBoundingBox();
+    if (part.geometry.boundingBox) rawBox.union(part.geometry.boundingBox);
+    parts.push(part);
+  });
+
+  if (parts.length === 0 || rawBox.isEmpty()) return null;
+
+  const rawSize = new THREE.Vector3();
+  const rawCenter = new THREE.Vector3();
+  rawBox.getSize(rawSize);
+  rawBox.getCenter(rawCenter);
+
+  const sx = opts?.targetSize ? opts.targetSize[0] / Math.max(0.001, rawSize.x) : 1;
+  const sy = opts?.targetSize ? opts.targetSize[1] / Math.max(0.001, rawSize.y) : 1;
+  const sz = opts?.targetSize ? opts.targetSize[2] / Math.max(0.001, rawSize.z) : 1;
+
+  const fixM = new THREE.Matrix4()
+    .makeScale(sx, sy, sz)
+    .multiply(new THREE.Matrix4().makeTranslation(-rawCenter.x, -rawBox.min.y, -rawCenter.z));
+
+  const finalBox = new THREE.Box3();
+  for (const p of parts) {
+    p.geometry.applyMatrix4(fixM);
+    p.geometry.computeVertexNormals();
+    p.geometry.computeBoundingBox();
+    p.geometry.computeBoundingSphere();
+    if (p.geometry.boundingBox) finalBox.union(p.geometry.boundingBox);
+  }
+  const finalSize = new THREE.Vector3();
+  finalBox.getSize(finalSize);
+  return { parts, size: finalSize };
+}
+
+/**
+ * Extracts ALL 12 distinct Asphalt 8 ramp meshes as individual centered Float32 prototypes
+ * (each oriented uphill along +X, width along Z, base flush at y = 0).
+ */
+export function extractAsphalt8RampPrototypes(template: THREE.Group): Map<string, NormalizedRampPrototype> {
+  template.updateMatrixWorld(true);
+  const map = new Map<string, NormalizedRampPrototype>();
+  const keyRules: Array<[string, RegExp]> = [
+    ['metal', /^prop_ramp_metal_ramp_ramp_0$/i],
+    ['wood', /^prop_ramp_wood_ramp_ramp\.001_0$/i],
+    ['roll_china', /^prop_ramp_roll_china__1_-_Default/i],
+    ['roll_china_rev', /^prop_ramp_roll_reverse_china/i],
+    ['roll_metal', /^prop_roll_ramp_metal_ramp_ramp/i],
+    ['roll_metal_inv', /^prop_roll_ramp_metal_inverse_ramp/i],
+    ['roll_wood', /^prop_roll_ramp_wood_ramp_ramp/i],
+    ['roll_wood_inv', /^prop_roll_ramp_wood_inverse_ramp/i],
+    ['short_metal', /^prop_short_ramp_roll_metal_ramp_ramp/i],
+    ['short_metal_inv', /^prop_short_ramp_roll_metal_inverse_ramp/i],
+    ['short_wood', /^prop_short_ramp_roll_wood_ramp_ramp/i],
+    ['short_wood_inv', /^prop_short_ramp_roll_wood_inverse_ramp/i],
+  ];
+
+  template.traverse((child) => {
+    if (!(child as THREE.Mesh).isMesh) return;
+    const mesh = child as THREE.Mesh;
+    const matched = keyRules.find(([, re]) => re.test(mesh.name));
+    if (!matched) return;
+    const part = bakeRampMeshToPart(mesh, mesh.matrixWorld);
+    if (!part || !part.geometry.boundingBox) return;
+
+    const box = part.geometry.boundingBox;
+    const c = new THREE.Vector3();
+    const s = new THREE.Vector3();
+    box.getCenter(c);
+    box.getSize(s);
+    part.geometry.translate(-c.x, -box.min.y, -c.z);
+    part.geometry.computeBoundingBox();
+    part.geometry.computeBoundingSphere();
+    map.set(matched[0], { parts: [part], size: s });
+  });
+
+  return map;
+}
+
+/**
+ * Instantiates a shared ramp prototype as a lightweight THREE.Group (reusing geometries & materials).
+ */
+export function instantiateRampPrototype(
+  proto: NormalizedRampPrototype,
+  opts?: { scaleX?: number; scaleY?: number; scaleZ?: number; castShadow?: boolean }
+): THREE.Group {
+  const g = new THREE.Group();
+  for (const part of proto.parts) {
+    const m = new THREE.Mesh(part.geometry, part.material);
+    m.castShadow = opts?.castShadow ?? true;
+    m.receiveShadow = true;
+    m.userData.isRamp = true;
+    g.add(m);
+  }
+  g.scale.set(opts?.scaleX ?? 1, opts?.scaleY ?? 1, opts?.scaleZ ?? 1);
+  return g;
+}
+

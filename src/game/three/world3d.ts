@@ -2,20 +2,28 @@ import * as THREE from 'three';
 import {
   BEAVER_AIRPORT_CENTER,
   BEAVER_SLOT_SIZE,
+  getPlayableYRangeAtX,
   INTL_AIRPORT_CENTER,
   INTL_SLOT_SIZE,
+  isInsidePavedConnectorOrPlaza,
   PLAYABLE_BOUNDS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   type AirportWorld,
 } from '../airport';
+import { WATER_SURFACE_Y_M, type StuntLoopVolume } from '../terrainTypes';
 import type { AirportBuilding, AirportRamp } from '../types';
 import {
   buildBeaverAssetCatalog,
+  extractAsphalt8RampPrototypes,
+  extractHeroMountainPart,
+  extractRampPrototype,
   instantiateBeaverAirport,
   instantiateBeaverAsset,
   instantiateCessna,
   instantiateInternationalAirport,
+  instantiateRampPrototype,
+  type NormalizedRampPrototype,
 } from './assetLoader';
 import type { GameMaterialLibrary } from './materials';
 import { buildAircraftModel, buildPropModel, WORLD_SCALE } from './models';
@@ -26,6 +34,12 @@ export interface WorldExtraAssets {
   beaverAirportTemplate: THREE.Group;
   beaverAssetsTemplate?: THREE.Group;
   cessnaTemplate: THREE.Group;
+  heroMountainTemplate?: THREE.Group;
+  asphalt8RampsTemplate?: THREE.Group;
+  carRacingRampTemplate?: THREE.Group;
+  circleRampTemplate?: THREE.Group;
+  roundShapeRampTemplate?: THREE.Group;
+  tonyHawksLoopTemplate?: THREE.Group;
 }
 
 export interface World3DRig {
@@ -57,7 +71,10 @@ function fbmRidge(t: number, seed: number): number {
  * of both airports (including Beaver County's north canyon mouth & south cliff edge).
  * Isolated cleanly in its own THREE.Group so a custom mountain GLB model can swap/augment it later.
  */
-function buildMountainBorder(mats: GameMaterialLibrary): {
+function buildMountainBorder(
+  mats: GameMaterialLibrary,
+  heroMountainTemplate?: THREE.Group
+): {
   group: THREE.Group;
   beacons: THREE.Mesh[];
 } {
@@ -133,15 +150,19 @@ function buildMountainBorder(mats: GameMaterialLibrary): {
     smoothNz[i] = sz / l;
   }
 
-  // 7 radial height-profile rows from deep sunken inner toe -> soaring ridges -> sunken outer floor
+  // When real hero_mountain.glb peaks are active, keep the continuous ring lower as a
+  // watertight rocky cliff skirt so zero water/void seams ever appear between peaks.
+  const hasHeroMountains = Boolean(heroMountainTemplate);
+  const skirtScale = hasHeroMountains ? 0.52 : 1.0;
+  // 7 radial height-profile rows from deep sunken inner toe -> solid skirt/ridge -> sunken outer floor
   const profile = [
-    { off: -8, baseY: -22, ampY: 0, v: 0.0 },    // buried deep under river/tarmac (ZERO gaps!)
-    { off: 8, baseY: 8, ampY: 6, v: 0.16 },      // jagged cliff toe at border edge
-    { off: 44, baseY: 46, ampY: 22, v: 0.34 },   // steep solid rock wall blocking exit
-    { off: 108, baseY: 92, ampY: 38, v: 0.54 },  // mid slope strata
-    { off: 196, baseY: 138, ampY: 56, v: 0.72 }, // main dramatic jagged skyline ridge
-    { off: 325, baseY: 98, ampY: 40, v: 0.88 },  // secondary outer massif
-    { off: 510, baseY: -24, ampY: 0, v: 1.0 },   // buried smoothly past fog horizon
+    { off: -8, baseY: -22, ampY: 0, v: 0.0 },
+    { off: 8, baseY: 8 * skirtScale + 3, ampY: 6 * skirtScale, v: 0.16 },
+    { off: 44, baseY: 42 * skirtScale, ampY: 18 * skirtScale, v: 0.34 },
+    { off: 108, baseY: 86 * skirtScale, ampY: 32 * skirtScale, v: 0.54 },
+    { off: 196, baseY: 128 * skirtScale, ampY: 46 * skirtScale, v: 0.72 },
+    { off: 325, baseY: 94 * skirtScale, ampY: 36 * skirtScale, v: 0.88 },
+    { off: 510, baseY: -24, ampY: 0, v: 1.0 },
   ];
   const R = profile.length;
 
@@ -242,7 +263,7 @@ function buildMountainBorder(mats: GameMaterialLibrary): {
     y = y > 0 ? y * (1.2 + Math.abs(n) * 0.5) : y * 0.72;
     posAttr.setXYZ(vi, x, y, z);
   }
-  const rockBaseGeo = rawRock.toNonIndexed();
+  const rockBaseGeo = rawRock.index ? rawRock.toNonIndexed() : rawRock.clone();
   rawRock.dispose();
   rockBaseGeo.computeVertexNormals();
   // Pre-bake neutral height-graded vertex color attribute so vertexColors: true material renders cleanly
@@ -289,25 +310,162 @@ function buildMountainBorder(mats: GameMaterialLibrary): {
   buttressInst.computeBoundingSphere();
   group.add(buttressInst);
 
-  // Subtle distant outer mountain peaks rising behind the coastal wall for epic atmospheric depth
-  const peakInst = new THREE.InstancedMesh(rockBaseGeo, buttressMat, 30);
-  for (let i = 0; i < 30; i++) {
-    const a = (i / 30) * Math.PI * 2;
-    const rx = 1480 + (i % 3) * 185;
-    const rz = 940 + (i % 3) * 140;
-    bDummy.position.set(
-      (WORLD_WIDTH * s) / 2 + Math.cos(a) * rx,
-      46 + (i % 4) * 18,
-      (WORLD_HEIGHT * s) / 2 + Math.sin(a) * rz
-    );
-    bDummy.scale.set(170 + (i % 4) * 35, 110 + (i % 3) * 42, 130 + (i % 2) * 35);
-    bDummy.rotation.set(0.12, i * 0.85, 0.08);
-    bDummy.updateMatrix();
-    peakInst.setMatrixAt(i, bDummy.matrix);
+  // Varied hero_mountain.glb range ringing ALL sides of the dual-airport perimeter + outer horizon massif
+  const heroPart = heroMountainTemplate ? extractHeroMountainPart(heroMountainTemplate) : null;
+  if (heroPart) {
+    interface PeakSpec {
+      x: number;
+      y: number;
+      z: number;
+      rx: number;
+      sy: number;
+      rz: number;
+      rotX: number;
+      rotY: number;
+      rotZ: number;
+      tint: THREE.Color;
+    }
+
+    const tintPalette = [
+      new THREE.Color(0xffffff), // authentic textured alpine granite & snow
+      new THREE.Color(0xe6eef6), // cool storm slate
+      new THREE.Color(0xf2efe8), // weathered warm peak
+      new THREE.Color(0xdde8e0), // subtle mossy ridge
+      new THREE.Color(0xd5e2ee), // crisp blue-grey stone
+      new THREE.Color(0xedf2f7), // bright misty crest
+    ];
+    const farTintPalette = [
+      new THREE.Color(0xc4d4e6),
+      new THREE.Color(0xb6c8dc),
+      new THREE.Color(0xd0dceb),
+    ];
+
+    const hash01 = (n: number): number => {
+      const v = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+      return v - Math.floor(v);
+    };
+
+    const specs: PeakSpec[] = [];
+
+    // 1. Primary contoured perimeter ring: orient each mountain tangent along the border ridge
+    //    and push outward by rz * 0.86 + 24 so NO slope ever intrudes onto playable tarmac!
+    const innerStep = Math.max(4, Math.floor(N / 30));
+    let pIdx = 0;
+    for (let i = 0; i < N; i += innerStep) {
+      const st = stations[i];
+      const nx = smoothNx[i];
+      const nz = smoothNz[i];
+      const rA = hash01(pIdx * 3.1 + 1.0);
+      const rB = hash01(pIdx * 5.7 + 2.3);
+      const rC = hash01(pIdx * 7.3 + 4.9);
+      const rD = hash01(pIdx * 11.9 + 0.7);
+
+      const rx = 175 + rA * 155; // half-width along ridge -> 350–660 m wide!
+      const rz = 125 + rB * 100; // half-depth perpendicular -> 250–450 m deep!
+      const sy = 96 + rC * 128;  // height -> 96–224 m tall!
+      const outDist = rz * 0.86 + 22 + rD * 45;
+      const tangentYaw = Math.atan2(-nx, nz) + (rB - 0.5) * 0.42;
+
+      specs.push({
+        x: st.x + nx * outDist,
+        y: -18 - rA * 6,
+        z: st.z + nz * outDist,
+        rx,
+        sy,
+        rz,
+        rotX: (rC - 0.5) * 0.08,
+        rotY: tangentYaw + (pIdx % 2 === 0 ? 0 : Math.PI),
+        rotZ: (rD - 0.5) * 0.07,
+        tint: tintPalette[pIdx % tintPalette.length],
+      });
+      pIdx++;
+    }
+
+    // 2. Hero-framed signature peaks behind the North/South connector portals & Beaver canyon
+    const heroAnchors: Array<[number, number, number, number, number, number]> = [
+      [1272, -135, 320, 220, 185, 0.08],   // towering north connector backdrop
+      [1272, 1370, 310, 205, 180, -0.06],  // dramatic south connector backdrop
+      [1640, -145, 360, 240, 195, 0.2],    // Beaver north canyon guardian peak
+      [1945, -90, 290, 188, 175, -0.32],   // northeast coastal massif
+      [-150, 620, 330, 215, 205, 1.52],    // west international backdrop ridge
+      [2260, 600, 320, 205, 195, -1.6],    // east beaver horizon ridge
+    ];
+    heroAnchors.forEach(([hx, hz, rx, sy, rz, rotY], idx) => {
+      specs.push({
+        x: hx,
+        y: -22,
+        z: hz,
+        rx,
+        sy,
+        rz,
+        rotX: (idx % 2 === 0 ? 1 : -1) * 0.03,
+        rotY,
+        rotZ: (idx % 3 === 0 ? -1 : 1) * 0.03,
+        tint: tintPalette[(idx + 2) % tintPalette.length],
+      });
+    });
+
+    // 3. Distant outer horizon mountain massif for rich atmospheric parallax depth
+    const outerCount = 16;
+    const cxWorld = (WORLD_WIDTH * s) / 2;
+    const czWorld = (WORLD_HEIGHT * s) / 2;
+    for (let i = 0; i < outerCount; i++) {
+      const a = (i / outerCount) * Math.PI * 2 + 0.11;
+      const rA = hash01(i * 4.3 + 19.0);
+      const rB = hash01(i * 6.9 + 27.0);
+      const distX = 1620 + (i % 2) * 280 + rA * 180;
+      const distZ = 1040 + (i % 2) * 210 + rB * 140;
+      specs.push({
+        x: cxWorld + Math.cos(a) * distX,
+        y: -26,
+        z: czWorld + Math.sin(a) * distZ,
+        rx: 340 + rA * 190,
+        sy: 185 + rB * 145,
+        rz: 260 + rA * 140,
+        rotX: (rA - 0.5) * 0.05,
+        rotY: -a + Math.PI / 2 + (rB - 0.5) * 0.6,
+        rotZ: (rB - 0.5) * 0.05,
+        tint: farTintPalette[i % farTintPalette.length],
+      });
+    }
+
+    const heroInst = new THREE.InstancedMesh(heroPart.geometry, heroPart.material, specs.length);
+    heroInst.name = 'hero_mountains_instanced';
+    heroInst.receiveShadow = true;
+    heroInst.castShadow = false;
+    specs.forEach((sp, i) => {
+      bDummy.position.set(sp.x, sp.y, sp.z);
+      bDummy.rotation.set(sp.rotX, sp.rotY, sp.rotZ);
+      bDummy.scale.set(sp.rx, sp.sy, sp.rz);
+      bDummy.updateMatrix();
+      heroInst.setMatrixAt(i, bDummy.matrix);
+      heroInst.setColorAt(i, sp.tint);
+    });
+    heroInst.instanceMatrix.needsUpdate = true;
+    if (heroInst.instanceColor) heroInst.instanceColor.needsUpdate = true;
+    heroInst.computeBoundingSphere();
+    group.add(heroInst);
+  } else {
+    // Fallback procedural distant peaks shown only before GLBs finish loading
+    const peakInst = new THREE.InstancedMesh(rockBaseGeo, buttressMat, 30);
+    for (let i = 0; i < 30; i++) {
+      const a = (i / 30) * Math.PI * 2;
+      const rx = 1480 + (i % 3) * 185;
+      const rz = 940 + (i % 3) * 140;
+      bDummy.position.set(
+        (WORLD_WIDTH * s) / 2 + Math.cos(a) * rx,
+        46 + (i % 4) * 18,
+        (WORLD_HEIGHT * s) / 2 + Math.sin(a) * rz
+      );
+      bDummy.scale.set(170 + (i % 4) * 35, 110 + (i % 3) * 42, 130 + (i % 2) * 35);
+      bDummy.rotation.set(0.12, i * 0.85, 0.08);
+      bDummy.updateMatrix();
+      peakInst.setMatrixAt(i, bDummy.matrix);
+    }
+    peakInst.instanceMatrix.needsUpdate = true;
+    peakInst.computeBoundingSphere();
+    group.add(peakInst);
   }
-  peakInst.instanceMatrix.needsUpdate = true;
-  peakInst.computeBoundingSphere();
-  group.add(peakInst);
 
   // Aviation red obstruction beacons marking ridge portals
   const beaconGeo = new THREE.SphereGeometry(0.95, 8, 8);
@@ -673,7 +831,7 @@ export function buildWorld3D(
     mats.stormWater
   );
   stormWater.rotation.x = -Math.PI / 2;
-  stormWater.position.set((WORLD_WIDTH * s) / 2, -12.6, (WORLD_HEIGHT * s) / 2);
+  stormWater.position.set((WORLD_WIDTH * s) / 2, WATER_SURFACE_Y_M, (WORLD_HEIGHT * s) / 2);
   stormWater.receiveShadow = true;
   root.add(stormWater);
 
@@ -723,8 +881,509 @@ export function buildWorld3D(
     colliderRoots.push(beaver.group);
   }
 
-  // Bake real 3D mesh heightfield (slopes, highway uplifts, bridges, hills) + solid wall collider!
-  const collider = colliderRoots.length > 0 ? new AirportTerrainCollider(colliderRoots) : null;
+  // Bake base airport terrain heightfield FIRST so every ramp & rooftop ramp snaps 100% flush!
+  const baseCollider = colliderRoots.length > 0 ? new AirportTerrainCollider(colliderRoots) : null;
+
+  // === INTEGRATED STUNT RAMP NETWORK (All 5 full-res compressed ramp GLB packs!) ===
+  const rampGroup = new THREE.Group();
+  rampGroup.name = 'stunt_ramps_group';
+  const stuntLoops: StuntLoopVolume[] = [];
+
+  if (
+    extraAssets?.asphalt8RampsTemplate ||
+    extraAssets?.carRacingRampTemplate ||
+    extraAssets?.circleRampTemplate ||
+    extraAssets?.roundShapeRampTemplate ||
+    extraAssets?.tonyHawksLoopTemplate
+  ) {
+    const asphalt8 = extraAssets.asphalt8RampsTemplate
+      ? extractAsphalt8RampPrototypes(extraAssets.asphalt8RampsTemplate)
+      : new Map<string, NormalizedRampPrototype>();
+
+    // Normalize ALL 4 standalone ramps so their track runs cleanly along local +X, base flush at y = 0!
+    const carArchProto = extraAssets.carRacingRampTemplate
+      ? extractRampPrototype(extraAssets.carRacingRampTemplate, {
+          rotY: Math.PI / 2,
+          targetSize: [56, 8.8, 12.6],
+        })
+      : null;
+
+    const circleLoopProto = extraAssets.circleRampTemplate
+      ? extractRampPrototype(extraAssets.circleRampTemplate, {
+          rotY: 0,
+          targetSize: [64, 24.0, 14.8],
+        })
+      : null;
+
+    const roundLoopProto = extraAssets.roundShapeRampTemplate
+      ? extractRampPrototype(extraAssets.roundShapeRampTemplate, {
+          rotY: Math.PI / 2,
+          targetSize: [34, 24.5, 16.5],
+        })
+      : null;
+
+    // Strip surrounding ground/grass/building walls from Tony Hawk's loop scene -> clean standalone mega-loop!
+    const tonyLoopProto = extraAssets.tonyHawksLoopTemplate
+      ? extractRampPrototype(extraAssets.tonyHawksLoopTemplate, {
+          excludePattern: /ground_bse|grass_base|building_wall|concrete1/i,
+          rotY: Math.PI / 2,
+          targetSize: [56, 19.2, 16.8],
+        })
+      : null;
+
+    const groundAt = (x: number, z: number, fallback = 0): number => {
+      if (!baseCollider) return fallback;
+      const h = baseCollider.sampleGround(x, z, 36, 40);
+      return h.hit ? h.y : fallback;
+    };
+
+    const isClearOfSpawnLane = (x: number, z: number, margin = 16): boolean => {
+      // Keep the dramatic spawn sightline (1272, 820 -> 1272, 610) & central road centerline unobstructed
+      if (z > 540 && z < 885 && Math.abs(x - 1272) < 18 + margin) return false;
+      // Keep repair bay clear (west edge near south plaza)
+      if (x > 960 && x < 1030 && z > 895 && z < 960) return false;
+      // Keep north/south tunnel portals and Beaver canyon portal clear
+      if (Math.hypot(x - 1272, z - 122) < 34 + margin * 0.5) return false;
+      if (Math.hypot(x - 1272, z - 1122) < 34 + margin * 0.5) return false;
+      if (Math.hypot(x - 1640, z - 166) < 42 + margin * 0.5) return false;
+      return true;
+    };
+
+    const isClearOfAircraft = (x: number, z: number, pad = 16): boolean => {
+      for (const ac of world.aircraft) {
+        const ax = ac.x * s;
+        const az = ac.y * s;
+        const r = Math.max(ac.w, ac.h) * s * 0.65 + pad;
+        if (Math.hypot(x - ax, z - az) < r) return false;
+      }
+      return true;
+    };
+
+    interface PlacedRampFootprint {
+      x: number;
+      z: number;
+      y: number;
+      yaw: number;
+      halfLen: number;
+      halfWid: number;
+      r: number;
+    }
+    const placedRamps: PlacedRampFootprint[] = [];
+
+    const obbOverlaps = (
+      ax: number,
+      az: number,
+      ayaw: number,
+      ahLen: number,
+      ahWid: number,
+      b: PlacedRampFootprint,
+      pad: number
+    ): boolean => {
+      const dx = b.x - ax;
+      const dz = b.z - az;
+      const maxR = Math.hypot(ahLen, ahWid) + b.r + pad;
+      if (dx * dx + dz * dz > maxR * maxR) return false;
+      const aCos = Math.cos(ayaw);
+      const aSin = -Math.sin(ayaw);
+      const bCos = Math.cos(b.yaw);
+      const bSin = -Math.sin(b.yaw);
+      const axes: Array<[number, number]> = [
+        [aCos, aSin],
+        [-aSin, aCos],
+        [bCos, bSin],
+        [-bSin, bCos],
+      ];
+      for (const [ux, uz] of axes) {
+        const dist = Math.abs(dx * ux + dz * uz);
+        const projA =
+          (ahLen + pad * 0.5) * Math.abs(aCos * ux + aSin * uz) +
+          (ahWid + pad * 0.5) * Math.abs(-aSin * ux + aCos * uz);
+        const projB =
+          (b.halfLen + pad * 0.5) * Math.abs(bCos * ux + bSin * uz) +
+          (b.halfWid + pad * 0.5) * Math.abs(-bSin * ux + bCos * uz);
+        if (dist > projA + projB) return false;
+      }
+      return true;
+    };
+
+    const isRampFootprintClear = (
+      x: number,
+      z: number,
+      yaw: number,
+      halfLen: number,
+      halfWid: number,
+      baseY: number,
+      isRoof: boolean,
+      allowCenterBoulevard = false
+    ): boolean => {
+      if (!Number.isFinite(baseY)) return false;
+      if (!isRoof && baseY < WATER_SURFACE_Y_M + 2.2) return false;
+
+      const approachPad = isRoof ? 2.5 : 8.5;
+      const sidePad = isRoof ? 1.2 : 2.8;
+      const dirX = Math.cos(yaw);
+      const dirZ = -Math.sin(yaw);
+      const sideX = -dirZ;
+      const sideZ = dirX;
+
+      const totalHalfLen = halfLen + approachPad;
+      const totalHalfWid = halfWid + sidePad;
+      const xSamples = isRoof ? [-1, -0.5, 0, 0.5, 1] : [-1, -0.68, -0.34, 0, 0.34, 0.68, 1];
+      const zSamples = [-1, 0, 1];
+
+      for (const tx of xSamples) {
+        const lx = tx * totalHalfLen;
+        const inApproach = Math.abs(lx) > halfLen;
+        for (const tz of zSamples) {
+          const lz = tz * totalHalfWid;
+          const wx = x + dirX * lx + sideX * lz;
+          const wz = z + dirZ * lx + sideZ * lz;
+
+          // Keep strictly inside contoured playable border
+          const ex = wx * 10;
+          const ey = wz * 10;
+          if (ex < PLAYABLE_BOUNDS.westMinX + 80 || ex > PLAYABLE_BOUNDS.eastMaxX - 80) return false;
+          const yRange = getPlayableYRangeAtX(ex);
+          if (ey < yRange.minY + 90 || ey > yRange.maxY - 90) return false;
+
+          if (!allowCenterBoulevard && !isRoof && !isClearOfSpawnLane(wx, wz, 4)) return false;
+          if (!isRoof && !isClearOfAircraft(wx, wz, 6)) return false;
+
+          if (baseCollider) {
+            const g = baseCollider.sampleGround(wx, wz, baseY + 6.5, 11);
+            if (isRoof) {
+              if (!g.hit || g.ny < 0.94 || Math.abs(g.y - baseY) > 0.65) return false;
+            } else if (!g.hit) {
+              if (!isInsidePavedConnectorOrPlaza(ex, ey) || Math.abs(baseY) > 1.2) return false;
+            } else {
+              if (g.y < WATER_SURFACE_Y_M + 2.2) return false;
+              const maxDelta = inApproach ? 2.1 : 1.5;
+              if (Math.abs(g.y - baseY) > maxDelta) return false;
+              if (g.ny < 0.72) return false;
+            }
+
+            // Reject ANY wall, building facade, hangar, tower, parapet, or cliff inside footprint/approach!
+            const wallProbeRadius = isRoof ? 1.8 : 3.2;
+            const wallCheck = baseCollider.resolveWallCircle(wx, wz, baseY + 0.75, wallProbeRadius);
+            if (wallCheck.hit) return false;
+            if (!isRoof) {
+              const highWallCheck = baseCollider.resolveWallCircle(wx, wz, baseY + 3.2, 2.2);
+              if (highWallCheck.hit) return false;
+            }
+          }
+        }
+      }
+
+      // Reject overlap with any previously placed ramp (different floor/roof levels exempt)
+      for (const other of placedRamps) {
+        if (Math.abs(other.y - baseY) > 12) continue;
+        if (obbOverlaps(x, z, yaw, halfLen, halfWid, other, isRoof ? 3.5 : 6.0)) return false;
+      }
+      return true;
+    };
+
+    let loopSeq = 1;
+    const placeProto = (
+      proto: NormalizedRampPrototype | null | undefined,
+      x: number,
+      z: number,
+      yaw: number,
+      opts?: {
+        y?: number;
+        sx?: number;
+        sy?: number;
+        sz?: number;
+        isRoof?: boolean;
+        allowCenterBoulevard?: boolean;
+        allowAdjust?: boolean;
+        castShadow?: boolean;
+        loop?: { radius: number; halfWidth: number; entryDist: number; centerOffsetX?: number };
+      }
+    ): boolean => {
+      if (!proto) return false;
+      const sx = opts?.sx ?? 1;
+      const sy = opts?.sy ?? 1;
+      const sz = opts?.sz ?? 1;
+      const halfLen = proto.size.x * sx * 0.5;
+      const halfWid = proto.size.z * sz * 0.5;
+      const isRoof = Boolean(opts?.isRoof);
+      const allowCenter = Boolean(opts?.allowCenterBoulevard);
+
+      const tryAt = (cx: number, cz: number, cyaw: number): number | null => {
+        const by = opts?.y ?? groundAt(cx, cz, 0);
+        if (!isRampFootprintClear(cx, cz, cyaw, halfLen, halfWid, by, isRoof, allowCenter)) return null;
+        return by;
+      };
+
+      let finalX = x;
+      let finalZ = z;
+      let finalYaw = yaw;
+      let finalY = tryAt(x, z, yaw);
+
+      if (finalY === null && opts?.allowAdjust !== false && !isRoof) {
+        const offsets: Array<[number, number, number]> = [
+          [0, 0, yaw + Math.PI / 2],
+          [18, 0, yaw], [-18, 0, yaw], [0, 18, yaw], [0, -18, yaw],
+          [32, 0, yaw], [-32, 0, yaw], [0, 32, yaw], [0, -32, yaw],
+          [24, 24, yaw], [-24, 24, yaw], [24, -24, yaw], [-24, -24, yaw],
+          [0, 26, yaw + Math.PI / 2], [0, -26, yaw + Math.PI / 2],
+        ];
+        for (const [ox, oz, oyaw] of offsets) {
+          const candY = tryAt(x + ox, z + oz, oyaw);
+          if (candY !== null) {
+            finalX = x + ox;
+            finalZ = z + oz;
+            finalYaw = oyaw;
+            finalY = candY;
+            break;
+          }
+        }
+      }
+
+      if (finalY === null) return false;
+
+      const inst = instantiateRampPrototype(proto, {
+        scaleX: sx,
+        scaleY: sy,
+        scaleZ: sz,
+        castShadow: opts?.castShadow ?? true,
+      });
+      inst.position.set(finalX, finalY, finalZ);
+      inst.rotation.y = finalYaw;
+      rampGroup.add(inst);
+
+      placedRamps.push({
+        x: finalX,
+        z: finalZ,
+        y: finalY,
+        yaw: finalYaw,
+        halfLen,
+        halfWid,
+        r: Math.hypot(halfLen, halfWid),
+      });
+
+      if (opts?.loop) {
+        const dirX = Math.cos(finalYaw);
+        const dirZ = -Math.sin(finalYaw);
+        const off = opts.loop.centerOffsetX ?? 0;
+        stuntLoops.push({
+          id: `loop-${loopSeq++}`,
+          x: finalX + dirX * off,
+          z: finalZ + dirZ * off,
+          baseY: finalY,
+          dirX,
+          dirZ,
+          radius: opts.loop.radius,
+          halfWidth: opts.loop.halfWidth,
+          entryDist: opts.loop.entryDist,
+        });
+      }
+      return true;
+    };
+
+    const a8Keys = [
+      'metal', 'wood', 'roll_china', 'roll_china_rev',
+      'roll_metal', 'roll_metal_inv', 'roll_wood', 'roll_wood_inv',
+      'short_metal', 'short_metal_inv', 'short_wood', 'short_wood_inv',
+    ];
+    const getA8 = (k: string) => asphalt8.get(k) || asphalt8.get('metal') || null;
+    const a8ScaleFor = (k: string, mult = 1): [number, number, number] => {
+      if (k.startsWith('short_')) return [1.65 * mult, 1.15 * mult, 1.68 * mult];
+      if (k.startsWith('roll_')) return [1.55 * mult, 1.35 * mult, 1.65 * mult];
+      return [1.85 * mult, 1.75 * mult, 1.85 * mult];
+    };
+
+    // 1. SOUTH STUNT PLAZA (showcase right beside spawn — wide spacing, zero overlap!)
+    placeProto(tonyLoopProto, 1085, 1015, 0, {
+      loop: { radius: 6.2, halfWidth: 6.8, entryDist: 9, centerOffsetX: 12.2 },
+    });
+    placeProto(roundLoopProto, 1175, 1020, Math.PI / 2, {
+      loop: { radius: 10.8, halfWidth: 6.8, entryDist: 10 },
+    });
+    placeProto(circleLoopProto, 1105, 955, 0, {
+      loop: { radius: 10.4, halfWidth: 6.2, entryDist: 11, centerOffsetX: -2.2 },
+    });
+    placeProto(carArchProto, 1212, 958, Math.PI / 2);
+    if (asphalt8.size > 0) {
+      const [sx, sy, sz] = a8ScaleFor('roll_china');
+      placeProto(getA8('roll_china'), 1018, 1058, 0, { sx, sy, sz });
+      const [m1x, m1y, m1z] = a8ScaleFor('metal');
+      placeProto(getA8('metal'), 1192, 1080, Math.PI / 2, { sx: m1x, sy: m1y, sz: m1z });
+      const [w1x, w1y, w1z] = a8ScaleFor('short_wood');
+      placeProto(getA8('short_wood'), 1055, 1082, Math.PI * 0.25, { sx: w1x, sy: w1y, sz: w1z });
+    }
+
+    // 2. NORTH APRON STUNT PLAZA (X: 985..1230, Z: 155..270)
+    placeProto(circleLoopProto, 1072, 222, 0, {
+      loop: { radius: 10.4, halfWidth: 6.2, entryDist: 11, centerOffsetX: -2.2 },
+    });
+    placeProto(roundLoopProto, 1172, 215, Math.PI / 2, {
+      loop: { radius: 10.8, halfWidth: 6.8, entryDist: 10 },
+    });
+    placeProto(carArchProto, 1018, 185, Math.PI / 2);
+    if (asphalt8.size > 0) {
+      const [rx, ry, rz] = a8ScaleFor('roll_metal_inv');
+      placeProto(getA8('roll_metal_inv'), 1125, 165, Math.PI, { sx: rx, sy: ry, sz: rz });
+      const [wx, wy, wz] = a8ScaleFor('wood');
+      placeProto(getA8('wood'), 1205, 260, -Math.PI / 2, { sx: wx, sy: wy, sz: wz });
+    }
+
+    // 3. CONNECTOR BOULEVARD FLANKS & APPROACHES (keeps spawn sightline crystal-clear!)
+    const boulevardSpecs: Array<[string, number, number, number]> = [
+      ['metal', 1244, 330, Math.PI / 2],
+      ['wood', 1300, 390, -Math.PI / 2],
+      ['short_metal', 1244, 490, Math.PI / 2],
+      ['roll_wood', 1304, 285, Math.PI / 2],
+      ['metal', 1244, 920, -Math.PI / 2],
+      ['short_wood_inv', 1302, 995, Math.PI / 2],
+      ['roll_metal', 1306, 480, -Math.PI / 2],
+    ];
+    for (const [k, x, z, yaw] of boulevardSpecs) {
+      if (!isClearOfSpawnLane(x, z, 8) || !isClearOfAircraft(x, z, 12)) continue;
+      const [sx, sy, sz] = a8ScaleFor(k, 0.92);
+      placeProto(getA8(k), x, z, yaw, { sx, sy, sz, allowAdjust: false });
+    }
+    placeProto(carArchProto, 1272, 1068, Math.PI / 2, {
+      sx: 0.92, sy: 0.9, sz: 1.0, allowCenterBoulevard: true, allowAdjust: false,
+    });
+    placeProto(carArchProto, 1272, 255, Math.PI / 2, {
+      sx: 0.92, sy: 0.9, sz: 1.0, allowCenterBoulevard: true, allowAdjust: false,
+    });
+
+    // 4. MIDDLE OF WEST INTERNATIONAL AIRPORT (open runways, aprons & taxiways only!)
+    const intlHeroSpots: Array<{ kind: 'arch' | 'circle' | 'round' | 'tony'; x: number; z: number; yaw: number }> = [
+      { kind: 'tony', x: 520, z: 540, yaw: 0 },
+      { kind: 'circle', x: 340, z: 420, yaw: Math.PI / 2 },
+      { kind: 'round', x: 760, z: 470, yaw: 0 },
+      { kind: 'arch', x: 640, z: 690, yaw: Math.PI / 2 },
+      { kind: 'arch', x: 260, z: 760, yaw: 0 },
+      { kind: 'circle', x: 840, z: 810, yaw: Math.PI / 2 },
+      { kind: 'round', x: 430, z: 880, yaw: Math.PI / 2 },
+      { kind: 'tony', x: 890, z: 320, yaw: -Math.PI / 2 },
+    ];
+    for (const sp of intlHeroSpots) {
+      if (sp.kind === 'arch') placeProto(carArchProto, sp.x, sp.z, sp.yaw);
+      else if (sp.kind === 'circle') placeProto(circleLoopProto, sp.x, sp.z, sp.yaw, { loop: { radius: 10.4, halfWidth: 6.2, entryDist: 11, centerOffsetX: -2.2 } });
+      else if (sp.kind === 'round') placeProto(roundLoopProto, sp.x, sp.z, sp.yaw, { loop: { radius: 10.8, halfWidth: 6.8, entryDist: 10 } });
+      else placeProto(tonyLoopProto, sp.x, sp.z, sp.yaw, { loop: { radius: 6.2, halfWidth: 6.8, entryDist: 9, centerOffsetX: 12.2 } });
+    }
+
+    const intlA8Spots: Array<[number, number, number, string]> = [
+      [210, 320, 0, 'metal'],
+      [390, 290, Math.PI / 2, 'roll_china'],
+      [590, 310, Math.PI, 'wood'],
+      [790, 270, -Math.PI / 2, 'short_metal'],
+      [190, 600, 0, 'roll_metal'],
+      [410, 650, Math.PI / 2, 'short_wood'],
+      [620, 440, 0.35, 'roll_wood_inv'],
+      [880, 620, Math.PI, 'roll_china_rev'],
+      [330, 960, 0, 'metal'],
+      [560, 950, Math.PI / 2, 'roll_metal_inv'],
+      [740, 940, -Math.PI / 4, 'short_metal_inv'],
+      [910, 950, Math.PI, 'wood'],
+      [470, 430, Math.PI * 0.15, 'short_wood_inv'],
+      [690, 810, 0, 'roll_wood'],
+    ];
+    for (const [x, z, yaw, k] of intlA8Spots) {
+      const [sx, sy, sz] = a8ScaleFor(k);
+      placeProto(getA8(k), x, z, yaw, { sx, sy, sz });
+    }
+
+    // 5. MIDDLE OF EAST BEAVER COUNTY AIRPORT (open twin runways & aprons — clear of walls & water!)
+    const beaverHeroSpots: Array<{ kind: 'arch' | 'circle' | 'round' | 'tony'; x: number; z: number; yaw: number }> = [
+      { kind: 'tony', x: 1620, z: 540, yaw: Math.PI / 2 },
+      { kind: 'circle', x: 1520, z: 420, yaw: 0 },
+      { kind: 'round', x: 1790, z: 460, yaw: Math.PI / 2 },
+      { kind: 'arch', x: 1660, z: 740, yaw: 0 },
+      { kind: 'arch', x: 1470, z: 810, yaw: Math.PI / 2 },
+      { kind: 'circle', x: 1850, z: 790, yaw: Math.PI / 2 },
+      { kind: 'round', x: 1560, z: 910, yaw: 0 },
+    ];
+    for (const sp of beaverHeroSpots) {
+      if (sp.kind === 'arch') placeProto(carArchProto, sp.x, sp.z, sp.yaw);
+      else if (sp.kind === 'circle') placeProto(circleLoopProto, sp.x, sp.z, sp.yaw, { loop: { radius: 10.4, halfWidth: 6.2, entryDist: 11, centerOffsetX: -2.2 } });
+      else if (sp.kind === 'round') placeProto(roundLoopProto, sp.x, sp.z, sp.yaw, { loop: { radius: 10.8, halfWidth: 6.8, entryDist: 10 } });
+      else placeProto(tonyLoopProto, sp.x, sp.z, sp.yaw, { loop: { radius: 6.2, halfWidth: 6.8, entryDist: 9, centerOffsetX: 12.2 } });
+    }
+
+    const beaverA8Spots: Array<[number, number, number, string]> = [
+      [1460, 290, 0, 'roll_china'],
+      [1640, 310, Math.PI / 2, 'metal'],
+      [1820, 290, Math.PI, 'wood'],
+      [1430, 560, Math.PI / 2, 'short_metal'],
+      [1740, 610, 0, 'roll_metal'],
+      [1910, 580, -Math.PI / 2, 'short_wood'],
+      [1520, 690, Math.PI / 4, 'roll_wood_inv'],
+      [1770, 890, Math.PI, 'roll_china_rev'],
+      [1650, 940, 0, 'roll_metal_inv'],
+      [1890, 920, Math.PI / 2, 'short_metal_inv'],
+      [1440, 920, 0, 'wood'],
+      [1900, 360, -Math.PI / 2, 'short_wood_inv'],
+    ];
+    for (const [x, z, yaw, k] of beaverA8Spots) {
+      const [sx, sy, sz] = a8ScaleFor(k);
+      placeProto(getA8(k), x, z, yaw, { sx, sy, sz });
+    }
+
+    // 6. ON TOP OF REAL FLAT BUILDING ROOFTOPS (strict full-footprint roof check!)
+    if (baseCollider) {
+      const intlRoofs = baseCollider.findFlatRooftopSpots({
+        minX: 110,
+        maxX: 1140,
+        minZ: 180,
+        maxZ: 1040,
+        minY: 7.5,
+        maxY: 36,
+        gridStep: 20,
+        clearRadius: 11.5,
+        minSpacing: 52,
+        maxCount: 16,
+      });
+      const beaverRoofs = baseCollider.findFlatRooftopSpots({
+        minX: 1400,
+        maxX: 1960,
+        minZ: 220,
+        maxZ: 980,
+        minY: 6.5,
+        maxY: 28,
+        gridStep: 22,
+        clearRadius: 10.5,
+        minSpacing: 48,
+        maxCount: 10,
+      });
+
+      const allRoofs = [...intlRoofs, ...beaverRoofs];
+      allRoofs.forEach((roof, i) => {
+        const yawA = (i * Math.PI * 0.5) % (Math.PI * 2);
+        const yawB = yawA + Math.PI * 0.5;
+        if (i % 4 === 0 && carArchProto) {
+          const placed =
+            placeProto(carArchProto, roof.x, roof.z, yawA, {
+              y: roof.y, sx: 0.68, sy: 0.62, sz: 0.82, isRoof: true, allowAdjust: false, castShadow: false,
+            }) ||
+            placeProto(carArchProto, roof.x, roof.z, yawB, {
+              y: roof.y, sx: 0.68, sy: 0.62, sz: 0.82, isRoof: true, allowAdjust: false, castShadow: false,
+            });
+          if (placed) return;
+        }
+        const rk = a8Keys[i % a8Keys.length];
+        const [sx, sy, sz] = a8ScaleFor(rk, 0.7);
+        if (!placeProto(getA8(rk), roof.x, roof.z, yawA, {
+          y: roof.y, sx, sy, sz, isRoof: true, allowAdjust: false, castShadow: false,
+        })) {
+          placeProto(getA8(rk), roof.x, roof.z, yawB, {
+            y: roof.y, sx, sy, sz, isRoof: true, allowAdjust: false, castShadow: false,
+          });
+        }
+      });
+    }
+
+    root.add(rampGroup);
+    colliderRoots.push(rampGroup);
+  }
+
+  // Bake FINAL solid 3D triangle collider covering BOTH airports + ALL stunt ramps + 360° loops!
+  const collider = colliderRoots.length > 0 ? new AirportTerrainCollider(colliderRoots, stuntLoops) : null;
 
   // === Elevated Inter-Airport Monorail Bridge linking BOTH 1:1 Real 3D Airports ===
   let monorailShuttle: THREE.Group | null = null;
@@ -923,6 +1582,15 @@ export function buildWorld3D(
             castShadow: false,
           });
           break;
+        case 'KIOSK':
+          m = instantiateBeaverAsset(beaverCatalog, 'kiosk', 4.8, 'height');
+          break;
+        case 'PLANT':
+          m = instantiateBeaverAsset(beaverCatalog, 'plant', 2.4, 'height', {
+            alphaTest: true,
+            castShadow: false,
+          });
+          break;
       }
     }
     if (!m) m = buildPropModel(p, mats);
@@ -1002,7 +1670,7 @@ export function buildWorld3D(
   });
 
   // === Continuous Contoured Mountain Border & Endpoint-Sealing Tunnel Portals ===
-  const borderBuilt = buildMountainBorder(mats);
+  const borderBuilt = buildMountainBorder(mats, extraAssets?.heroMountainTemplate);
   const mountainBorderGroup = borderBuilt.group;
   root.add(mountainBorderGroup);
   beaconLights.push(...borderBuilt.beacons);

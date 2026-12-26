@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { TerrainCollider, TerrainGroundHit, TerrainWallHit } from '../terrainTypes';
+import type { StuntLoopVolume, TerrainCollider, TerrainGroundHit, TerrainWallHit } from '../terrainTypes';
 
 const GROUND_CELL = 14.0; // meters per spatial grid cell for drivable triangles
 const WALL_CELL = 8.0; // meters per spatial grid cell for vertical wall segments
@@ -16,6 +16,7 @@ const CAR_WALL_MAX_HEIGHT = 1.75; // bumper-to-roof height overlap check
 export class AirportTerrainCollider implements TerrainCollider {
   // Flat packed triangle arrays: [ax,ay,az, bx,by,bz, cx,cy,cz, nx,ny,nz] (12 floats per tri)
   private readonly gTris: Float32Array;
+  private readonly gIsRamp: Uint8Array;
   private readonly gGrid = new Map<number, number[]>();
 
   // Flat packed wall segment arrays: [x0,z0, x1,z1, minY,maxY] (6 floats per segment)
@@ -25,9 +26,12 @@ export class AirportTerrainCollider implements TerrainCollider {
   private readonly originKey = 10000;
   public readonly groundTriCount: number;
   public readonly wallSegCount: number;
+  public readonly stuntLoops: StuntLoopVolume[];
 
-  constructor(roots: THREE.Object3D[]) {
+  constructor(roots: THREE.Object3D[], stuntLoops: StuntLoopVolume[] = []) {
+    this.stuntLoops = stuntLoops;
     const gList: number[] = [];
+    const gRampList: number[] = [];
     const wList: number[] = [];
 
     const v0 = new THREE.Vector3();
@@ -51,6 +55,7 @@ export class AirportTerrainCollider implements TerrainCollider {
         const pos = geo.attributes.position as THREE.BufferAttribute | undefined;
         if (!pos) return;
         const idx = geo.index;
+        const isRamp = Boolean(mesh.userData?.isRamp);
         const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
         const mw = mesh.matrixWorld;
 
@@ -70,7 +75,7 @@ export class AirportTerrainCollider implements TerrainCollider {
 
           const maxY = Math.max(v0.y, v1.y, v2.y);
           const minY = Math.min(v0.y, v1.y, v2.y);
-          if (maxY < -18 || minY > 90) continue;
+          if (maxY < -18 || minY > (isRamp ? 110 : 90)) continue;
 
           e1.subVectors(v1, v0);
           e2.subVectors(v2, v0);
@@ -89,11 +94,18 @@ export class AirportTerrainCollider implements TerrainCollider {
             nz = -nz;
           }
 
-          if (ny >= 0.6) {
+          const minDriveNy = isRamp ? 0.26 : 0.6;
+          const maxDriveY = isRamp ? 92 : 42;
+          const wallMaxNy = isRamp ? 0.26 : 0.45;
+          const wallMinHeight = isRamp ? 1.2 : 1.1;
+          const wallMaxMinY = isRamp ? 72 : 32;
+
+          if (ny >= minDriveNy) {
             // Drivable surface (runway, road, grass, hill, ramp, overpass, roof!)
-            if (maxY > 42) continue; // Ignore tops of skyscrapers/towers to save memory
+            if (maxY > maxDriveY) continue; // Ignore tops of skyscrapers/towers to save memory
             const triIdx = gList.length / 12;
             gList.push(v0.x, v0.y, v0.z, v1.x, v1.y, v1.z, v2.x, v2.y, v2.z, nx, ny, nz);
+            gRampList.push(isRamp ? 1 : 0);
 
             const cx0 = Math.floor(Math.min(v0.x, v1.x, v2.x) / GROUND_CELL);
             const cx1 = Math.floor(Math.max(v0.x, v1.x, v2.x) / GROUND_CELL);
@@ -113,8 +125,8 @@ export class AirportTerrainCollider implements TerrainCollider {
                 bucket.push(triIdx);
               }
             }
-          } else if (ny < 0.45 && maxY - minY >= 1.1 && maxY > 0.7 && minY < 32) {
-            // Solid near-vertical wall (terminal, hangar, tower, parapet, steep cliff!)
+          } else if (ny < wallMaxNy && maxY - minY >= wallMinHeight && maxY > 0.7 && minY < wallMaxMinY) {
+            // Solid near-vertical wall (terminal, hangar, tower, parapet, ramp side/back, steep cliff!)
             // Pick the widest horizontal edge of the triangle as its 2D wall footprint
             const l01 = (v1.x - v0.x) ** 2 + (v1.z - v0.z) ** 2;
             const l12 = (v2.x - v1.x) ** 2 + (v2.z - v1.z) ** 2;
@@ -153,6 +165,7 @@ export class AirportTerrainCollider implements TerrainCollider {
     }
 
     this.gTris = Float32Array.from(gList);
+    this.gIsRamp = Uint8Array.from(gRampList);
     this.wSegs = Float32Array.from(wList);
     this.groundTriCount = gList.length / 12;
     this.wallSegCount = wList.length / 6;
@@ -169,31 +182,35 @@ export class AirportTerrainCollider implements TerrainCollider {
     const key = (cx + this.originKey) * 65536 + (cz + this.originKey);
     const bucket = this.gGrid.get(key);
     if (!bucket) {
-      return { y: 0, nx: 0, ny: 1, nz: 0, hit: false };
+      return { y: 0, nx: 0, ny: 1, nz: 0, hit: false, isRamp: false };
     }
 
     const tris = this.gTris;
+    const ramps = this.gIsRamp;
     const maxAllowed = currentY + maxStepUp;
     let bestY = -Infinity;
     let bestNx = 0, bestNy = 1, bestNz = 0;
+    let bestIsRamp = false;
 
     for (let i = 0; i < bucket.length; i++) {
-      const o = bucket[i] * 12;
+      const idx = bucket[i];
+      const o = idx * 12;
       const ax = tris[o], ay = tris[o + 1], az = tris[o + 2];
       const bx = tris[o + 3], by = tris[o + 4], bz = tris[o + 5];
       const cxp = tris[o + 6], cy = tris[o + 7], czp = tris[o + 8];
 
-      // 2D barycentric test in XZ plane
+      // 2D barycentric test in XZ plane with generous seam margin on ramp triangles
       const v0x = cxp - ax, v0z = czp - az;
       const v1x = bx - ax, v1z = bz - az;
       const v2x = worldX - ax, v2z = worldZ - az;
       const denom = v0x * v1z - v1x * v0z;
       if (denom > -1e-6 && denom < 1e-6) continue;
       const inv = 1 / denom;
+      const eps = ramps[idx] ? 0.015 : 0.004;
       const u = (v2x * v1z - v1x * v2z) * inv;
-      if (u < -0.002 || u > 1.002) continue;
+      if (u < -eps || u > 1 + eps) continue;
       const v = (v0x * v2z - v2x * v0z) * inv;
-      if (v < -0.002 || u + v > 1.002) continue;
+      if (v < -eps || u + v > 1 + eps) continue;
 
       const py = ay + u * (cy - ay) + v * (by - ay);
       if (py <= maxAllowed && py > bestY) {
@@ -201,13 +218,14 @@ export class AirportTerrainCollider implements TerrainCollider {
         bestNx = tris[o + 9];
         bestNy = tris[o + 10];
         bestNz = tris[o + 11];
+        bestIsRamp = ramps[idx] === 1;
       }
     }
 
     if (bestY === -Infinity) {
-      return { y: 0, nx: 0, ny: 1, nz: 0, hit: false };
+      return { y: 0, nx: 0, ny: 1, nz: 0, hit: false, isRamp: false };
     }
-    return { y: bestY, nx: bestNx, ny: bestNy, nz: bestNz, hit: true };
+    return { y: bestY, nx: bestNx, ny: bestNy, nz: bestNz, hit: true, isRamp: bestIsRamp };
   }
 
   public resolveWallCircle(
@@ -274,4 +292,63 @@ export class AirportTerrainCollider implements TerrainCollider {
     }
     return { hit: false, depth: 0, nx: 0, nz: 0 };
   }
+
+  /**
+   * Scans the baked ground heightfield for flat elevated building rooftops
+   * with sufficient horizontal clearance so rooftop stunt ramps sit 100% flush.
+   */
+  public findFlatRooftopSpots(opts: {
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    minY: number;
+    maxY: number;
+    gridStep?: number;
+    clearRadius?: number;
+    minSpacing?: number;
+    maxCount?: number;
+  }): Array<{ x: number; y: number; z: number }> {
+    const step = opts.gridStep ?? 22;
+    const clearR = opts.clearRadius ?? 9.5;
+    const minSpacing = opts.minSpacing ?? 48;
+    const maxCount = opts.maxCount ?? 18;
+    const found: Array<{ x: number; y: number; z: number }> = [];
+    const probeOffsets: Array<[number, number]> = [
+      [clearR, 0], [-clearR, 0], [0, clearR], [0, -clearR],
+      [clearR * 0.7, clearR * 0.7], [-clearR * 0.7, clearR * 0.7],
+      [clearR * 0.7, -clearR * 0.7], [-clearR * 0.7, -clearR * 0.7],
+    ];
+
+    for (let x = opts.minX; x <= opts.maxX; x += step) {
+      for (let z = opts.minZ; z <= opts.maxZ; z += step) {
+        if (found.length >= maxCount) return found;
+        const center = this.sampleGround(x, z, opts.maxY + 4, 20);
+        if (!center.hit || center.y < opts.minY || center.y > opts.maxY || center.ny < 0.96) continue;
+        // Skip already selected rooftop nearby
+        let tooClose = false;
+        for (const f of found) {
+          if (Math.hypot(f.x - x, f.z - z) < minSpacing) {
+            tooClose = true;
+            break;
+          }
+        }
+        if (tooClose) continue;
+        // Verify a flat level deck surrounds this point in all 8 directions
+        let flat = true;
+        for (const [ox, oz] of probeOffsets) {
+          const p = this.sampleGround(x + ox, z + oz, center.y + 1.5, 4);
+          if (!p.hit || p.ny < 0.93 || Math.abs(p.y - center.y) > 0.65) {
+            flat = false;
+            break;
+          }
+        }
+        if (flat) {
+          found.push({ x, y: center.y, z });
+        }
+      }
+    }
+    return found;
+  }
 }
+

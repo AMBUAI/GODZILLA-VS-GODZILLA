@@ -147,6 +147,8 @@ export interface PlayerCar {
   breathContactTimer: number;
   bodyRoll: number;
   bodyPitch: number;
+  loopPitch?: number;
+  inLoop?: boolean;
   backfireTimer: number;
   exhaustHeat: number;
   wiperAngle: number;
@@ -382,7 +384,9 @@ export interface AirportProp {
     | 'TROLLEY'
     | 'ADBOARD'
     | 'PALM_TREE'
-    | 'SHRUB';
+    | 'SHRUB'
+    | 'KIOSK'
+    | 'PLANT';
   x: number;
   y: number;
   angle: number;

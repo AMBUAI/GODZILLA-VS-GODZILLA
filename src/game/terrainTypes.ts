@@ -1,3 +1,5 @@
+export const WATER_SURFACE_Y_M = -12.6;
+
 export interface TerrainGroundHit {
   /** Ground elevation in 3D world meters */
   y: number;
@@ -7,6 +9,8 @@ export interface TerrainGroundHit {
   nz: number;
   /** True if hit came from a real 3D airport mesh triangle */
   hit: boolean;
+  /** True if hit triangle belongs to a placed stunt ramp mesh */
+  isRamp?: boolean;
 }
 
 export interface TerrainWallHit {
@@ -18,6 +22,24 @@ export interface TerrainWallHit {
   nz: number;
 }
 
+export interface StuntLoopVolume {
+  id: string;
+  /** World X/Z center of loop circle in 3D meters */
+  x: number;
+  z: number;
+  /** Base ground Y of loop entry deck in 3D meters */
+  baseY: number;
+  /** Unit forward travel direction along the loop (XZ plane) */
+  dirX: number;
+  dirZ: number;
+  /** Effective vertical loop radius in 3D meters */
+  radius: number;
+  /** Half-width of the drivable track inside the loop in 3D meters */
+  halfWidth: number;
+  /** Half-length of entry/exit activation distance from loop center */
+  entryDist: number;
+}
+
 /**
  * Pure TypeScript interface implemented by Three.js spatial-grid collider
  * so the headless physics engine stays free of Three.js imports.
@@ -25,4 +47,6 @@ export interface TerrainWallHit {
 export interface TerrainCollider {
   sampleGround(worldX: number, worldZ: number, currentY: number, maxStepUp?: number): TerrainGroundHit;
   resolveWallCircle(worldX: number, worldZ: number, currentY: number, radius: number): TerrainWallHit;
+  stuntLoops?: StuntLoopVolume[];
 }
+
