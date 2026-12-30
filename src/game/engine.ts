@@ -713,13 +713,16 @@ export class GodzillaGameEngine {
     this.collisionCooldown = Math.max(0, this.collisionCooldown - dt);
     this.loopCooldown = Math.max(0, this.loopCooldown - dt);
 
-    // 360-degree vertical stunt loop riding (for circle_ramp, round_shape_ramp, and tony_hawks_loop_ramp!)
+    // Physical 360-degree vertical stunt loop riding (for circle_ramp, round_shape_ramp, and tony_hawks_loop_ramp!)
+    // Preserves real entry speed and applies tangential gravity so slow cars roll back out while fast cars complete the full 360°!
     if (this.activeLoop) {
       const al = this.activeLoop;
       const loop = al.loop;
-      const accel = input.throttle > 0.1 ? 14 : -4;
-      al.speedMps = clamp(al.speedMps + accel * dt, 26, 68);
-      al.latOffset = clamp(al.latOffset + input.steering * 6.5 * dt, -loop.halfWidth * 0.72, loop.halfWidth * 0.72);
+      const engineAccel = input.throttle > 0.05 ? 11.5 * input.throttle : input.brake > 0.05 ? -16.0 * input.brake : -1.2;
+      const gravityTan = -9.81 * Math.sin(al.theta);
+      const dragTan = -0.0028 * al.speedMps * Math.abs(al.speedMps);
+      al.speedMps = clamp(al.speedMps + (engineAccel + gravityTan + dragTan) * dt, -40, 68);
+      al.latOffset = clamp(al.latOffset + input.steering * 5.0 * dt, -loop.halfWidth * 0.72, loop.halfWidth * 0.72);
       const dTheta = (al.speedMps / Math.max(4, loop.radius)) * dt;
       al.theta += dTheta;
 
@@ -727,8 +730,10 @@ export class GodzillaGameEngine {
       const tDirZ = loop.dirZ * al.sign;
       const rightX = -tDirZ;
       const rightZ = tDirX;
-      // Gentle corkscrew lateral shift so entry and exit tracks never collide!
-      const spiral = Math.sin(al.theta * 0.5) * Math.min(2.2, loop.halfWidth * 0.25) * al.sign;
+      // Match the true GLB corkscrew lateral shift between entry and exit tracks
+      const hOff = loop.helixOffset ?? 0;
+      const progress = clamp(al.theta / (Math.PI * 2), 0, 1);
+      const spiral = (-hOff + progress * hOff * 2) * al.sign;
       const along = Math.sin(al.theta) * loop.radius;
       const height = loop.baseY + (1 - Math.cos(al.theta)) * loop.radius;
 
@@ -742,73 +747,78 @@ export class GodzillaGameEngine {
       c.bodyPitch = 0;
       c.bodyRoll = 0;
       c.onElevatedDeck = true;
-      c.vx = tDirX * al.speedMps * 10;
-      c.vy = tDirZ * al.speedMps * 10;
-      c.signedSpeed = al.speedMps * 10;
-      c.speedKmh = Math.min(MAX_SPEED_KMH, al.speedMps * 3.6);
-      c.rpm = clamp(5200 + input.throttle * 2600, 4800, 8200);
+      const signedWorldSpeed = al.speedMps * 10;
+      c.vx = tDirX * signedWorldSpeed;
+      c.vy = tDirZ * signedWorldSpeed;
+      c.signedSpeed = signedWorldSpeed;
+      c.speedKmh = Math.min(MAX_SPEED_KMH, Math.abs(al.speedMps) * 3.6);
+      c.rpm = clamp(2400 + Math.abs(al.speedMps) * 95 + input.throttle * 1200, 1400, 8200);
 
-      if (al.theta >= Math.PI * 2) {
-        // Exit loop with a clean boost & stunt bonus!
-        const exitSpeed = Math.max(al.speedMps, 40) * 10;
-        c.vx = tDirX * exitSpeed;
-        c.vy = tDirZ * exitSpeed;
+      // Completed full 360° loop OR rolled cleanly back out the entrance at low speed
+      if (al.theta >= Math.PI * 2 || al.theta <= -0.02) {
+        const completed = al.theta >= Math.PI * 2;
+        const exitWorldSpeed = al.speedMps * 10;
+        c.vx = tDirX * exitWorldSpeed;
+        c.vy = tDirZ * exitWorldSpeed;
         c.z = Math.max(0, loop.baseY * 10);
         c.inLoop = false;
         c.loopPitch = 0;
-        c.totalDriftScore += 150;
-        this.screenShake = Math.max(this.screenShake, 5.2);
-        this.audio.playGearShift();
-        for (let k = 0; k < 10; k++) {
-          this.particles.push({
-            x: c.x + (Math.random() - 0.5) * 20,
-            y: c.y + (Math.random() - 0.5) * 20,
-            z: c.z + 8,
-            vx: -tDirX * (60 + Math.random() * 80) + (Math.random() - 0.5) * 40,
-            vy: -tDirZ * (60 + Math.random() * 80) + (Math.random() - 0.5) * 40,
-            vz: 40 + Math.random() * 50,
-            size: 6,
-            color: '#38bdf8',
-            alpha: 0.9,
-            life: 0,
-            maxLife: 0.48,
-            kind: 'SPARK',
-          });
+        if (completed) {
+          c.totalDriftScore += 150;
+          for (let k = 0; k < 8; k++) {
+            this.particles.push({
+              x: c.x + (Math.random() - 0.5) * 18,
+              y: c.y + (Math.random() - 0.5) * 18,
+              z: c.z + 6,
+              vx: -tDirX * (35 + Math.random() * 55) + (Math.random() - 0.5) * 30,
+              vy: -tDirZ * (35 + Math.random() * 55) + (Math.random() - 0.5) * 30,
+              vz: 24 + Math.random() * 32,
+              size: 5,
+              color: '#38bdf8',
+              alpha: 0.78,
+              life: 0,
+              maxLife: 0.42,
+              kind: 'SPARK',
+            });
+          }
         }
         this.activeLoop = null;
-        this.loopCooldown = 1.4;
+        this.loopCooldown = 0.85;
       }
       return;
     }
     c.inLoop = false;
     c.loopPitch = 0;
 
-    // Check entry into any 360-degree vertical stunt loop!
-    // Trigger reliably across all 3 loop models (circle_ramp, round_shape_ramp, tony_hawks_loop)
-    if (this.loopCooldown <= 0 && this.terrainCollider?.stuntLoops && c.speedKmh >= 38) {
+    // Check smooth physical entry into any 360-degree vertical stunt loop (either direction!)
+    if (this.loopCooldown <= 0 && this.terrainCollider?.stuntLoops && c.speedKmh >= 20) {
       const carWmX = c.x * 0.1;
       const carWmZ = c.y * 0.1;
       const carWmY = c.z * 0.1;
       const fwdX = Math.cos(c.angle);
       const fwdZ = Math.sin(c.angle);
       for (const lp of this.terrainCollider.stuntLoops) {
-        if (Math.abs(carWmY - lp.baseY) > 4.5) continue;
+        if (Math.abs(carWmY - lp.baseY) > 5.0) continue;
         const dx = carWmX - lp.x;
         const dz = carWmZ - lp.z;
         const along = dx * lp.dirX + dz * lp.dirZ;
         const lat = dx * -lp.dirZ + dz * lp.dirX;
-        if (Math.abs(along) < Math.min(12.0, lp.entryDist + 2.0) && Math.abs(lat) < lp.halfWidth * 0.85) {
+        const halfLat = lp.halfWidth + Math.abs(lp.helixOffset ?? 0) + 1.5;
+        if (Math.abs(along) < lp.entryDist && Math.abs(lat) < halfLat) {
           const align = fwdX * lp.dirX + fwdZ * lp.dirZ;
-          if (Math.abs(align) >= 0.62) {
+          if (Math.abs(align) >= 0.52) {
+            const sign: 1 | -1 = align >= 0 ? 1 : -1;
+            const entrySpeedMps = Math.max(5.5, (c.vx * lp.dirX * sign + c.vy * lp.dirZ * sign) * 0.1);
+            if (entrySpeedMps < 5.5) continue;
+            const hOff = lp.helixOffset ?? 0;
+            const entryLat = clamp(lat * sign + hOff, -lp.halfWidth * 0.65, lp.halfWidth * 0.65);
             this.activeLoop = {
               loop: lp,
-              theta: 0.04,
-              sign: align >= 0 ? 1 : -1,
-              latOffset: clamp(lat * (align >= 0 ? 1 : -1), -lp.halfWidth * 0.62, lp.halfWidth * 0.62),
-              speedMps: Math.max(32, c.speedKmh / 3.6),
+              theta: 0.03,
+              sign,
+              latOffset: entryLat,
+              speedMps: entrySpeedMps,
             };
-            this.audio.playGearShift();
-            this.screenShake = Math.max(this.screenShake, 3.0);
             return;
           }
         }
@@ -1101,17 +1111,11 @@ export class GodzillaGameEngine {
         const slopeRight = (elev.nx * rightX + elev.nz * rightZ) / Math.max(0.2, elev.ny);
         targetPitch += clamp(Math.atan(slopeFwd), -0.52, 0.52);
         targetRoll += clamp(Math.atan(slopeRight), -0.36, 0.36);
-        // Gentle, realistic gravity on slopes — capped so steep Asphalt 8 / roll ramps
-        // NEVER stall the R32 GT-R in mid-climb!
-        const gravScale = elev.isRamp ? 52 : 95;
-        const gravForce = -clamp(slopeFwd, -0.62, 0.62) * gravScale;
+        // Natural gravity projection along ramp & hill slopes (no artificial uphill impulse)
+        const gravScale = elev.isRamp ? 72 : 95;
+        const gravForce = -clamp(slopeFwd, -0.78, 0.78) * gravScale;
         c.vx += fwdX * gravForce * dt;
         c.vy += fwdZ * gravForce * dt;
-        // Extra low-speed traction assist when accelerating uphill from a stop on a ramp
-        if (elev.isRamp && slopeFwd > 0.08 && input.throttle > 0.25 && forwardVel >= -10 && forwardVel < 170) {
-          c.vx += fwdX * 135 * input.throttle * dt;
-          c.vy += fwdZ * 135 * input.throttle * dt;
-        }
       } else if (elev.onRamp) {
         const r = elev.onRamp;
         const slopeLen = r.direction === 'N' || r.direction === 'S' ? r.h : r.w;
@@ -1145,7 +1149,6 @@ export class GodzillaGameEngine {
     let lastOnRamp = elev.onRamp;
     let lastOnMeshRamp = elev.isRamp;
     let lastOnBridge = elev.isBridge;
-    let lastWasDeck = elev.onDeck;
     let prevStepX = c.x;
     let prevStepY = c.y;
 
@@ -1157,16 +1160,16 @@ export class GodzillaGameEngine {
         this.lastRampSlopeRatio = 0;
         this.rampMaxZ = 0;
       }
-    } else if (!airborne && elev.isRamp && !elev.isBridge && elev.ny < 0.992) {
-      // Seed initial ramp pitch immediately so even a 1-substep launch frame has valid slope!
+    } else if (!airborne && elev.isRamp && !elev.isBridge && elev.ny < 0.996) {
+      // Seed exact measured ramp slope tangent (zero artificial minimum floor!)
       const fdx = Math.cos(c.angle);
       const fdy = Math.sin(c.angle);
-      const seedSlope = -(elev.nx * fdx + elev.nz * fdy) / Math.max(0.25, elev.ny);
-      if (seedSlope > 0.08) {
-        const clampedTan = clamp(seedSlope, 0.22, 0.95);
+      const seedSlope = -(elev.nx * fdx + elev.nz * fdy) / Math.max(0.18, elev.ny);
+      if (seedSlope > 0.03) {
+        const clampedTan = clamp(seedSlope, 0, 1.05);
         this.lastRampSlopeRatio = Math.max(this.lastRampSlopeRatio, clampedTan);
         this.lastRampSlopeVz = Math.max(this.lastRampSlopeVz, clampedTan * Math.hypot(c.vx, c.vy));
-        this.rampAirMemory = 0.48;
+        this.rampAirMemory = 0.28;
         this.lastRampWasBridge = false;
         this.rampMaxZ = Math.max(this.rampMaxZ, elev.groundZ);
       }
@@ -1215,7 +1218,6 @@ export class GodzillaGameEngine {
 
       if (!airborne) {
         const vLen = Math.hypot(c.vx, c.vy);
-        const launchKmh = vLen / WORLD_SPEED_PER_KMH;
         const hasRampMomentum =
           !this.lastRampWasBridge &&
           !lastOnBridge &&
@@ -1252,79 +1254,34 @@ export class GodzillaGameEngine {
           }
           if (bridgedRamp) continue;
 
-          // Genuine lip exit (ramp end, crest launch, or rooftop edge!)
-          if (lastOnRamp && lastOnRamp.isJump) {
-            if (launchKmh >= 30) {
-              const boost = 115 + launchKmh * 0.94;
-              c.vz = Math.max(this.lastRampSlopeVz * 1.45, boost);
-              this.screenShake = Math.max(this.screenShake, 4.5);
-              this.audio.playGearShift();
+          // Genuine lip exit — pure physics-derived launch strictly from actual ramp slope & car speed!
+          // Zero artificial velocity floor, zero scripted auto-jump, zero fake audio trigger.
+          if ((lastOnRamp && lastOnRamp.isJump) || (hasRampMomentum && !stepElev.isBridge)) {
+            const naturalVz = Math.max(
+              0,
+              Math.max(this.lastRampSlopeVz, this.lastRampSlopeRatio * vLen)
+            );
+            // Smoothly follow actual exit tangent; slow cars barely hop or roll down naturally
+            c.vz = clamp(naturalVz, 0, 340);
+            if (c.vz > 70) {
+              this.screenShake = Math.max(this.screenShake, Math.min(3.6, c.vz * 0.015));
               this.particles.push({
                 x: c.x,
                 y: c.y,
                 z: refZ + 2,
                 vx: 0,
                 vy: 0,
-                vz: 20,
-                size: 28,
+                vz: 16,
+                size: 20,
                 color: '#e2e8f0',
-                alpha: 0.45,
+                alpha: 0.36,
                 life: 0,
-                maxLife: 0.4,
-                kind: 'SMOKE',
-              });
-            } else {
-              c.vz = Math.max(24, this.lastRampSlopeVz * 0.55);
-            }
-          } else if (hasRampMomentum && !stepElev.isBridge) {
-            // Smooth, exhilarating launch off EVERY jump ramp (Asphalt 8, racing arch, loop exits, Beaver ramps)!
-            if (launchKmh >= 24) {
-              const slopeBoost = Math.max(
-                this.lastRampSlopeVz * 1.18,
-                this.lastRampSlopeRatio * vLen * 1.05
-              );
-              const speedMinBoost = 86 + launchKmh * 0.92;
-              c.vz = clamp(Math.max(slopeBoost, speedMinBoost), 105, 360);
-              this.screenShake = Math.max(this.screenShake, 4.2);
-              this.audio.playGearShift();
-              this.particles.push({
-                x: c.x,
-                y: c.y,
-                z: refZ + 2,
-                vx: 0,
-                vy: 0,
-                vz: 22,
-                size: 26,
-                color: '#e2e8f0',
-                alpha: 0.48,
-                life: 0,
-                maxLife: 0.42,
-                kind: 'SMOKE',
-              });
-            } else {
-              c.vz = Math.max(24, launchKmh * 1.4);
-            }
-          } else if (lastWasDeck && refZ >= 45 && !lastOnBridge) {
-            // Epic rooftop / overpass launch!
-            c.vz = launchKmh >= 36 ? Math.max(96, launchKmh * 0.85) : 0;
-            if (c.vz > 90) {
-              this.screenShake = Math.max(this.screenShake, 3.8);
-              this.particles.push({
-                x: c.x,
-                y: c.y,
-                z: refZ + 2,
-                vx: 0,
-                vy: 0,
-                vz: 18,
-                size: 24,
-                color: '#93c5fd',
-                alpha: 0.42,
-                life: 0,
-                maxLife: 0.38,
+                maxLife: 0.36,
                 kind: 'SMOKE',
               });
             }
           } else {
+            // Driving straight off a flat rooftop/ledge drops naturally under gravity (no upward pop)
             c.vz = 0;
           }
           // Consume ramp launch momentum cleanly once airborne
@@ -1344,50 +1301,50 @@ export class GodzillaGameEngine {
           const fdx = Math.cos(c.angle);
           const fdy = Math.sin(c.angle);
           const slopeFwd =
-            stepElev.fromMesh && stepElev.ny < 0.996
-              ? -(stepElev.nx * fdx + stepElev.nz * fdy) / Math.max(0.25, stepElev.ny)
+            stepElev.fromMesh && stepElev.ny < 0.998
+              ? -(stepElev.nx * fdx + stepElev.nz * fdy) / Math.max(0.18, stepElev.ny)
               : 0;
 
           if ((stepElev.onRamp || stepElev.isRamp) && !stepElev.isBridge) {
             this.lastRampWasBridge = false;
-            if (climbVz > 5 || slopeFwd > 0.06) {
-              const horizTan = clamp(
-                Math.max(slopeFwd, vLen > 12 ? climbVz / vLen : 0.22),
-                0.22,
-                0.95
+            if (climbVz > 2 || slopeFwd > 0.03) {
+              const measuredTan = clamp(
+                Math.max(slopeFwd, vLen > 12 ? climbVz / vLen : 0),
+                0,
+                1.05
               );
-              const targetVz = clamp(Math.max(climbVz, horizTan * vLen), 0, 290);
-              this.lastRampSlopeRatio = Math.max(this.lastRampSlopeRatio * 0.92, horizTan);
+              const targetVz = clamp(Math.max(0, Math.min(climbVz > 0 ? climbVz : 0, measuredTan * vLen * 1.15), measuredTan * vLen), 0, 340);
+              this.lastRampSlopeRatio = this.lastRampSlopeRatio * 0.35 + measuredTan * 0.65;
               this.lastRampSlopeVz =
-                this.lastRampSlopeVz === 0 ? targetVz : this.lastRampSlopeVz * 0.45 + targetVz * 0.55;
-              this.rampAirMemory = 0.48;
+                this.lastRampSlopeVz === 0 ? targetVz : this.lastRampSlopeVz * 0.4 + targetVz * 0.6;
+              this.rampAirMemory = 0.28;
               this.rampMaxZ = Math.max(this.rampMaxZ, stepElev.groundZ);
-            } else if (slopeFwd < -0.15 && climbVz < -12) {
-              // Downhill side of curved/arch ramp: decay faster so slow descents stay glued
-              this.lastRampSlopeVz *= 0.85;
-              this.rampAirMemory = Math.max(0, this.rampAirMemory - subDt * 2.8);
+            } else if (slopeFwd < -0.08 && climbVz < -4) {
+              // Downhill side of curved/arch ramp: bleed upward memory rapidly so descents stay glued
+              this.lastRampSlopeVz *= 0.6;
+              this.lastRampSlopeRatio *= 0.6;
+              this.rampAirMemory = Math.max(0, this.rampAirMemory - subDt * 4.5);
             } else {
-              // Flat crest/lip of a ramp: gently decay memory without killing launch intent!
-              this.rampAirMemory = Math.max(0, this.rampAirMemory - subDt * 0.65);
+              // Flat crest/lip transition
+              this.rampAirMemory = Math.max(0, this.rampAirMemory - subDt * 1.4);
             }
           } else if (stepElev.isBridge) {
             this.lastRampWasBridge = true;
             this.rampAirMemory = 0;
             this.lastRampSlopeVz = 0;
             this.lastRampSlopeRatio = 0;
-          } else if (stepElev.fromMesh && slopeFwd > 0.14 && climbVz > 10 && !stepElev.isBridge) {
-            // Also support untagged natural jump slopes / Beaver County terrain ramps!
-            const horizTan = clamp(slopeFwd, 0.2, 0.85);
+          } else if (stepElev.fromMesh && slopeFwd > 0.14 && climbVz > 4 && !stepElev.isBridge) {
+            // Natural untagged terrain slopes follow exact physical slope tangent as well
+            const measuredTan = clamp(slopeFwd, 0, 0.9);
             this.lastRampWasBridge = false;
-            this.lastRampSlopeRatio = Math.max(this.lastRampSlopeRatio * 0.9, horizTan);
-            this.lastRampSlopeVz = Math.max(this.lastRampSlopeVz * 0.7, Math.min(240, Math.max(climbVz, horizTan * vLen)));
-            this.rampAirMemory = 0.35;
+            this.lastRampSlopeRatio = this.lastRampSlopeRatio * 0.4 + measuredTan * 0.6;
+            this.lastRampSlopeVz = clamp(measuredTan * vLen, 0, 280);
+            this.rampAirMemory = 0.22;
           }
 
           lastOnRamp = stepElev.onRamp;
           lastOnMeshRamp = stepElev.isRamp;
           lastOnBridge = stepElev.isBridge;
-          lastWasDeck = stepElev.onDeck;
           refZ = stepElev.groundZ;
           c.z = stepElev.groundZ;
           c.onElevatedDeck = stepElev.onDeck;
@@ -1441,7 +1398,6 @@ export class GodzillaGameEngine {
           lastOnRamp = stepElev.onRamp;
           lastOnMeshRamp = stepElev.isRamp;
           lastOnBridge = stepElev.isBridge;
-          lastWasDeck = stepElev.onDeck;
           c.onElevatedDeck = stepElev.onDeck;
           if (dropVz > 110) {
             this.screenShake = Math.max(this.screenShake, Math.min(12, 4 + dropVz * 0.025));

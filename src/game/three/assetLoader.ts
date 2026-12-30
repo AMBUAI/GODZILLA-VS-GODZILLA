@@ -1846,7 +1846,7 @@ export function extractAsphalt8RampPrototypes(template: THREE.Group): Map<string
   const map = new Map<string, NormalizedRampPrototype>();
   const keyRules: Array<[string, RegExp]> = [
     ['metal', /^prop_ramp_metal_ramp_ramp_0$/i],
-    ['wood', /^prop_ramp_wood_ramp_ramp\.001_0$/i],
+    ['wood', /^prop_ramp_wood_ramp_ramp\.?001_0$/i],
     ['roll_china', /^prop_ramp_roll_china__1_-_Default/i],
     ['roll_china_rev', /^prop_ramp_roll_reverse_china/i],
     ['roll_metal', /^prop_roll_ramp_metal_ramp_ramp/i],

@@ -87,6 +87,10 @@ export class AirportTerrainCollider implements TerrainCollider {
           if (len < 0.01) continue;
           nrm.divideScalar(len);
 
+          // Skip non-ramp steep undersides high above ground (bridge bottoms / overhangs)
+          // so ceilings never act as drivable floors or confuse ground queries.
+          if (!isRamp && nrm.y < -0.65 && minY > 2.4) continue;
+
           // Ensure upward normal for DoubleSide drivable surfaces
           let ny = nrm.y;
           let nx = nrm.x;
@@ -97,11 +101,13 @@ export class AirportTerrainCollider implements TerrainCollider {
             nz = -nz;
           }
 
-          const minDriveNy = isRamp ? 0.22 : 0.44;
-          const maxDriveY = isRamp ? 92 : 42;
-          const wallMaxNy = isRamp ? 0.18 : 0.34;
-          const wallMinHeight = isRamp ? 2.2 : 1.75;
-          const wallMaxMinY = isRamp ? 72 : 32;
+          // Ramps & curved/circular loops accept steep slopes cleanly and NEVER bake
+          // phantom vertical wall segments across their drivable tracks or arches!
+          const minDriveNy = isRamp ? 0.14 : 0.44;
+          const maxDriveY = isRamp ? 96 : 42;
+          const wallMaxNy = 0.34;
+          const wallMinHeight = 1.75;
+          const wallMaxMinY = 32;
 
           if (ny >= minDriveNy) {
             // Drivable surface (runway, road, grass, hill, ramp, overpass, roof!)
@@ -129,8 +135,8 @@ export class AirportTerrainCollider implements TerrainCollider {
                 bucket.push(triIdx);
               }
             }
-          } else if (ny < wallMaxNy && maxY - minY >= wallMinHeight && maxY > 0.7 && minY < wallMaxMinY) {
-            // Solid near-vertical wall (terminal, hangar, tower, parapet, ramp side/back, steep cliff!)
+          } else if (!isRamp && !isBridge && ny < wallMaxNy && maxY - minY >= wallMinHeight && maxY > 0.7 && minY < wallMaxMinY) {
+            // Solid near-vertical wall (terminal, hangar, tower, parapet, divider curb, guardrail, steep cliff!)
             // Pick the widest horizontal edge of the triangle as its 2D wall footprint
             const l01 = (v1.x - v0.x) ** 2 + (v1.z - v0.z) ** 2;
             const l12 = (v2.x - v1.x) ** 2 + (v2.z - v1.z) ** 2;

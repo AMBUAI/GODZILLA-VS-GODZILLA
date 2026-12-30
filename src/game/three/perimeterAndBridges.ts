@@ -235,7 +235,9 @@ function buildSteelArchBridge(
     if (withGuardrail) {
       const railH = 1.85;
       const railT = 0.9;
-      const railGeo = new THREE.BoxGeometry(segLen + 0.4, railH, railT);
+      // Pull rail ends slightly back from flared approach lips so angled turns onto bridges never snag
+      const railLen = Math.max(2, segLen - 1.2);
+      const railGeo = new THREE.BoxGeometry(railLen, railH, railT);
       for (const side of [-1, 1]) {
         const rail = new THREE.Mesh(railGeo, mats.hazardBarrier);
         rail.position.set(cx, cy + railH / 2 - 0.15, side * (halfW - railT / 2));
@@ -247,10 +249,10 @@ function buildSteelArchBridge(
     }
   };
 
-  // West approach ramp -> Flat steel deck -> East approach ramp (smooth overlap onto both banks!)
-  addDeckSlab(-halfTotal - 3.5, y1, -halfFlat, deckY, true);
+  // West approach ramp -> Flat steel deck -> East approach ramp (generous 4.5m overlap onto both dry banks!)
+  addDeckSlab(-halfTotal - 4.5, y1, -halfFlat, deckY, true);
   addDeckSlab(-halfFlat, deckY, halfFlat, deckY, true);
-  addDeckSlab(halfFlat, deckY, halfTotal + 3.5, y2, true);
+  addDeckSlab(halfFlat, deckY, halfTotal + 4.5, y2, true);
 
   // Solid underside abutment wedges plugging both shoreline ends down into seabed
   const abutmentH = Math.max(8, deckY - WATER_SURFACE_Y_M + 8);
@@ -349,20 +351,20 @@ export function buildPerimeterAndBridges(
   colliderGroup.name = 'bridges_solid_collider';
   const beacons: THREE.Mesh[] = [];
 
-  const sampleDryGroundY = (x: number, z: number): { y: number; isWater: boolean } => {
+  const sampleDryGroundY = (x: number, z: number): { y: number; ny: number; isWater: boolean } => {
     if (!baseCollider) {
-      return { y: 0, isWater: !isInsidePavedConnectorOrPlaza(x * 10, z * 10) };
+      return { y: 0, ny: 1, isWater: !isInsidePavedConnectorOrPlaza(x * 10, z * 10) };
     }
     const g = baseCollider.sampleGround(x, z, 36, 48);
     if (!g.hit) {
       return isInsidePavedConnectorOrPlaza(x * 10, z * 10)
-        ? { y: 0, isWater: false }
-        : { y: WATER_SURFACE_Y_M, isWater: true };
+        ? { y: 0, ny: 1, isWater: false }
+        : { y: WATER_SURFACE_Y_M, ny: 1, isWater: true };
     }
     if (g.y < WATER_SURFACE_Y_M + 1.25) {
-      return { y: WATER_SURFACE_Y_M, isWater: true };
+      return { y: WATER_SURFACE_Y_M, ny: g.ny, isWater: true };
     }
-    return { y: g.y, isWater: false };
+    return { y: g.y, ny: g.ny, isWater: false };
   };
 
   // === 1. COMPLETE VISIBLE PERIMETER WALL, SECURITY FENCE & RED/WHITE BORDER STRIP ===
@@ -582,6 +584,11 @@ export function buildPerimeterAndBridges(
       hex: '#22c55e', mat: mats.gateGreenGlow,
     },
     {
+      x: 1300, z: 340, rotY: -Math.PI / 2, span: 30, h: 10.5,
+      label: 'BEAVER NORTH BRIDGE', sub: 'OVERWATER CROSSING ▶',
+      hex: '#f59e0b', mat: mats.gateAmberGlow,
+    },
+    {
       x: 1300, z: 895, rotY: -Math.PI / 2, span: 32, h: 10.5,
       label: 'BEAVER SOUTH ENTRY', sub: 'OPEN ROUTE ▶',
       hex: '#f59e0b', mat: mats.gateAmberGlow,
@@ -593,14 +600,25 @@ export function buildPerimeterAndBridges(
     },
   ];
 
+  // Verified landmark bridges linking Connector Boulevard cleanly onto flat dry Beaver County terrain
+  // (extended North Bridge from 1425 -> 1510 after raycast check showed ocean water until X≈1495 at Z=340!)
+  const landmarkBridges: Array<[number, number, number, number, number]> = [
+    // 1. Inter-Airport North Scenic Overwater Arch Bridge (Connector -> Beaver north dry apron)
+    [1298, 340, 1510, 340, 16],
+    // 2. Inter-Airport Mid Grand Steel-Arch Bridge (Connector -> Beaver main entry)
+    [1298, 610, 1438, 610, 18],
+    // 3. Inter-Airport South Bay Arch Bridge (Connector -> Beaver south tarmac)
+    [1298, 895, 1438, 895, 16],
+  ];
+
   // Carve any raw curb run around every gate opening on the same side + Repair Bay pad + bridge mouths
   const rawCurbRuns: Array<{ x: number; z1: number; z2: number }> = [
     // West flank of Connector Boulevard (open gaps at North Plaza, Mid Gate, Repair Bay, South Plaza)
     { x: 1246, z1: 300, z2: 530 },
     { x: 1246, z1: 690, z2: 895 },
-    // East flank of Connector Boulevard (open gaps at North Crossing, Mid Gate, South Gate)
-    { x: 1298, z1: 150, z2: 280 },
-    { x: 1298, z1: 420, z2: 530 },
+    // East flank of Connector Boulevard (seals north open ocean drop-off; wide open at all 3 bridges!)
+    { x: 1298, z1: 150, z2: 318 },
+    { x: 1298, z1: 362, z2: 530 },
     { x: 1298, z1: 700, z2: 820 },
     { x: 1298, z1: 970, z2: 1095 },
   ];
@@ -625,6 +643,9 @@ export function buildPerimeterAndBridges(
   for (const gs of gateSpecs) {
     const pad = 7.0; // extra clearance past outer pylons so zero barricade ever crowds a gate
     curbRuns = carveRange(curbRuns, gs.x < 1272, gs.z - gs.span / 2 - pad, gs.z + gs.span / 2 + pad);
+  }
+  for (const [, z1, , , bw] of landmarkBridges) {
+    curbRuns = carveRange(curbRuns, false, z1 - bw * 0.5 - 6.5, z1 + bw * 0.5 + 6.5);
   }
   // Ensure the full green Repair Bay pad (x: 1210..1252, z: 834..860) plus entry margins stay 100% clear
   curbRuns = carveRange(curbRuns, true, 826, 868);
@@ -741,17 +762,21 @@ export function buildPerimeterAndBridges(
     bridgeCount++;
   };
 
-  // Auto-scan the entire playable map for real water channels/gaps and bridge them cleanly!
+  // Place verified landmark steel-arch bridges FIRST so auto-scanner never overlaps their approaches
+  for (const [x1, z1, x2, z2, w] of landmarkBridges) {
+    addBridge(x1, z1, x2, z2, w);
+  }
+
+  // Auto-scan the interior map for real water channels/gaps and bridge them cleanly onto FLAT dry banks!
   if (baseCollider) {
     const candidates: Array<{ x1: number; z1: number; x2: number; z2: number; span: number; midX: number; midZ: number }> = [];
 
-    // Horizontal (East-West) scans for N-S rivers/gaps (e.g. Beaver County river & coastal pockets)
-    for (let z = 220; z <= 1000; z += 55) {
+    // Horizontal (East-West) scans for N-S rivers/gaps (strictly skip cliffs & connector seam!)
+    for (let z = 240; z <= 980; z += 55) {
       let inWater = false;
-      let startX = 0;
       let prevDryX = 0;
       let hasPrevDry = false;
-      for (let x = 100; x <= 1990; x += 18) {
+      for (let x = 1420; x <= 1980; x += 18) {
         const yr = getPlayableYRangeAtX(x * 10);
         if (z * 10 < yr.minY + 180 || z * 10 > yr.maxY - 180) {
           inWater = false;
@@ -759,14 +784,15 @@ export function buildPerimeterAndBridges(
           continue;
         }
         const g = sampleDryGroundY(x, z);
-        if (!g.isWater) {
+        const isFlatDry = !g.isWater && g.ny >= 0.85 && g.y >= -0.5 && g.y <= 4.5;
+        if (isFlatDry) {
           if (inWater && hasPrevDry) {
             const span = x - prevDryX;
-            if (span >= 30 && span <= 260) {
+            if (span >= 28 && span <= 220) {
               candidates.push({
-                x1: prevDryX - 4,
+                x1: prevDryX - 5,
                 z1: z,
-                x2: x + 4,
+                x2: x + 5,
                 z2: z,
                 span,
                 midX: (prevDryX + x) / 2,
@@ -777,43 +803,29 @@ export function buildPerimeterAndBridges(
           inWater = false;
           prevDryX = x;
           hasPrevDry = true;
-        } else if (hasPrevDry && !inWater) {
+        } else if (g.isWater && hasPrevDry && !inWater) {
           inWater = true;
-          startX = x;
         }
       }
-      void startX;
     }
 
     // Sort longest first & pick non-overlapping crossings spaced at least 110m apart
     candidates.sort((a, b) => b.span - a.span);
     for (const cand of candidates) {
-      if (bridgeCount >= 4) break;
+      if (bridgeCount >= 6) break;
       const tooClose = placedBridges.some(
-        (pb) => Math.hypot((pb.x1 + pb.x2) / 2 - cand.midX, (pb.z1 + pb.z2) / 2 - cand.midZ) < 110
+        (pb) => Math.hypot((pb.x1 + pb.x2) / 2 - cand.midX, (pb.z1 + pb.z2) / 2 - cand.midZ) < 105
       );
       if (tooClose) continue;
-      addBridge(cand.x1, cand.z1, cand.x2, cand.z2, 16.5);
+      // Confirm both landing pads are truly flat & free of vertical building walls
+      const g1 = sampleDryGroundY(cand.x1, cand.z1);
+      const g2 = sampleDryGroundY(cand.x2, cand.z2);
+      if (g1.isWater || g2.isWater || g1.ny < 0.85 || g2.ny < 0.85) continue;
+      const w1 = baseCollider.resolveWallCircle(cand.x1, cand.z1, g1.y + 0.8, 4.0);
+      const w2 = baseCollider.resolveWallCircle(cand.x2, cand.z2, g2.y + 0.8, 4.0);
+      if (w1.hit || w2.hit) continue;
+      addBridge(cand.x1, cand.z1, cand.x2, cand.z2, 16.0);
     }
-  }
-
-  // Always guarantee 3 iconic landmark steel-arch bridges linking airports & scenic shoreline routes
-  // (so players always see dramatic bridges spanning above water/channels even where terrain is shallow!)
-  const landmarkBridges: Array<[number, number, number, number, number]> = [
-    // 1. Inter-Airport North Scenic Overwater Arch Bridge (Connector -> Beaver north bay)
-    [1298, 340, 1425, 340, 16],
-    // 2. Inter-Airport Mid Grand Steel-Arch Bridge (Connector -> Beaver main entry)
-    [1298, 610, 1425, 610, 18],
-    // 3. Inter-Airport South Bay Arch Bridge (Connector -> Beaver south tarmac)
-    [1298, 895, 1425, 895, 16],
-  ];
-  for (const [x1, z1, x2, z2, w] of landmarkBridges) {
-    const mx = (x1 + x2) / 2;
-    const mz = (z1 + z2) / 2;
-    const overlaps = placedBridges.some(
-      (pb) => Math.hypot((pb.x1 + pb.x2) / 2 - mx, (pb.z1 + pb.z2) / 2 - mz) < 60
-    );
-    if (!overlaps) addBridge(x1, z1, x2, z2, w);
   }
 
   return { visualGroup, colliderGroup, beacons, bridgeCount };

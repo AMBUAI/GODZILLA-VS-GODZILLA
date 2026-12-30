@@ -164,13 +164,13 @@ function buildMountainBorder(
   const skirtScale = hasHeroMountains ? 0.52 : 1.0;
   // 7 radial height-profile rows from deep sunken inner toe -> solid skirt/ridge -> sunken outer floor
   const profile = [
-    { off: -8, baseY: -22, ampY: 0, v: 0.0 },
-    { off: 8, baseY: 8 * skirtScale + 3, ampY: 6 * skirtScale, v: 0.16 },
-    { off: 44, baseY: 42 * skirtScale, ampY: 18 * skirtScale, v: 0.34 },
-    { off: 108, baseY: 86 * skirtScale, ampY: 32 * skirtScale, v: 0.54 },
-    { off: 196, baseY: 128 * skirtScale, ampY: 46 * skirtScale, v: 0.72 },
-    { off: 325, baseY: 94 * skirtScale, ampY: 36 * skirtScale, v: 0.88 },
-    { off: 510, baseY: -24, ampY: 0, v: 1.0 },
+    { off: 2, baseY: -22, ampY: 0, v: 0.0 },
+    { off: 16, baseY: 8 * skirtScale + 3, ampY: 6 * skirtScale, v: 0.16 },
+    { off: 52, baseY: 42 * skirtScale, ampY: 18 * skirtScale, v: 0.34 },
+    { off: 116, baseY: 86 * skirtScale, ampY: 32 * skirtScale, v: 0.54 },
+    { off: 204, baseY: 128 * skirtScale, ampY: 46 * skirtScale, v: 0.72 },
+    { off: 332, baseY: 94 * skirtScale, ampY: 36 * skirtScale, v: 0.88 },
+    { off: 516, baseY: -24, ampY: 0, v: 1.0 },
   ];
   const R = profile.length;
 
@@ -286,24 +286,24 @@ function buildMountainBorder(
   }
   rockBaseGeo.setAttribute('color', new THREE.BufferAttribute(rCol, 3));
   const buttressSpots: Array<[number, number, number, number, number, number]> = [
-    // Beaver north canyon & waterfall mouth seal (X: 1365..2045, Z: 145..170)
-    [1410, 14, 152, 46, 38, 34],
-    [1490, 18, 152, 54, 44, 34],
-    [1575, 16, 154, 48, 42, 32],
-    [1725, 18, 154, 52, 46, 34],
-    [1825, 22, 152, 58, 48, 36],
-    [1925, 20, 154, 56, 46, 36],
-    [2015, 22, 164, 56, 50, 42],
-    // Beaver south edge cliff seal (Z ≈ 1044..1068)
-    [1415, 14, 1054, 52, 38, 36],
-    [1520, 18, 1058, 60, 44, 38],
-    [1640, 16, 1058, 62, 44, 38],
-    [1765, 20, 1056, 62, 48, 38],
-    [1890, 18, 1056, 58, 44, 38],
-    [2005, 22, 1048, 56, 50, 42],
-    // Transition shoulders where West Central joins East Beaver
-    [1362, 14, 134, 42, 34, 34],
-    [1362, 14, 1078, 44, 34, 36],
+    // Beaver north canyon & waterfall mouth seal (strictly north of PLAYABLE_BOUNDS eastMinY=176m!)
+    [1415, 14, 118, 44, 38, 32],
+    [1500, 18, 116, 52, 44, 32],
+    [1585, 16, 118, 46, 42, 30],
+    [1730, 18, 118, 50, 46, 32],
+    [1830, 22, 116, 56, 48, 34],
+    [1930, 20, 118, 54, 46, 34],
+    [2035, 22, 128, 52, 50, 38],
+    // Beaver south edge cliff seal (strictly south of PLAYABLE_BOUNDS eastMaxY=1034m!)
+    [1420, 14, 1088, 50, 38, 34],
+    [1525, 18, 1094, 58, 44, 36],
+    [1645, 16, 1094, 60, 44, 36],
+    [1770, 20, 1092, 60, 48, 36],
+    [1895, 18, 1092, 56, 44, 36],
+    [2025, 22, 1084, 52, 50, 38],
+    // Transition shoulders where West Central joins East Beaver (outside diagonal cliff shoulder!)
+    [1362, 14, 96, 40, 34, 32],
+    [1362, 14, 1134, 42, 34, 34],
   ];
   const buttressInst = new THREE.InstancedMesh(rockBaseGeo, buttressMat, buttressSpots.length);
   const bDummy = new THREE.Object3D();
@@ -371,8 +371,9 @@ function buildMountainBorder(
       const rx = 175 + rA * 155; // half-width along ridge -> 350–660 m wide!
       const rz = 125 + rB * 100; // half-depth perpendicular -> 250–450 m deep!
       const sy = 96 + rC * 128;  // height -> 96–224 m tall!
-      const outDist = rz * 0.86 + 22 + rD * 45;
-      const tangentYaw = Math.atan2(-nx, nz) + (rB - 0.5) * 0.42;
+      const yawJitter = (rB - 0.5) * 0.42;
+      const outDist = rz * 1.05 + 28 + Math.abs(Math.sin(yawJitter)) * rx * 0.55 + rD * 42;
+      const tangentYaw = Math.atan2(-nx, nz) + yawJitter;
 
       specs.push({
         x: st.x + nx * outDist,
@@ -892,8 +893,47 @@ export function buildWorld3D(
     colliderRoots.push(beaver.group);
   }
 
-  // Bake base airport terrain heightfield FIRST so every ramp & rooftop ramp snaps 100% flush!
+  // Bake base airport terrain heightfield FIRST so bridges, perimeter curbs & ramps snap cleanly!
   const baseCollider = colliderRoots.length > 0 ? new AirportTerrainCollider(colliderRoots) : null;
+
+  // === VISIBLE PERIMETER WALLS, SECURITY FENCES, TERRITORIAL GATES & OVERWATER BRIDGES ===
+  // Built BEFORE stunt ramps so NO ramp can ever spawn inside divider curbs, gate pylons, or bridge mouths!
+  const perimeterBuilt = buildPerimeterAndBridges(mats, baseCollider);
+  root.add(perimeterBuilt.visualGroup);
+  root.add(perimeterBuilt.colliderGroup);
+  colliderRoots.push(perimeterBuilt.colliderGroup);
+
+  // === Extracted Real 3D Flagship ATC Control Tower (58m tall vs 48m Godzilla!) ===
+  const towerBeacons: THREE.Mesh[] = [];
+  if (extraAssets?.airportTowerTemplate) {
+    const heroTower = instantiateAirportTower(extraAssets.airportTowerTemplate, 58);
+    heroTower.group.position.set(1216, 0, 400);
+    root.add(heroTower.group);
+    colliderRoots.push(heroTower.group);
+    towerBeacons.push(heroTower.beacon);
+  }
+
+  // === Elevated Inter-Airport Monorail Bridge Pillars (baked into collider BEFORE ramp placement!) ===
+  const railZ = 185; // spans the north approach across both real airports
+  const railY = 20.0;
+  const railCenterX = 1272;
+  const monorailPillarCoords: number[] = [];
+  const monorailPillarGroup = new THREE.Group();
+  monorailPillarGroup.name = 'monorail_pillars_group';
+  const pillarGeo = new THREE.CylinderGeometry(1.25, 1.5, railY - 0.8, 8);
+  for (let px = 840; px <= 1700; px += 86) {
+    if (px > 1230 && px < 1315) continue; // Keep central Connector Highway 100% clear!
+    const p = new THREE.Mesh(pillarGeo, mats.towerConcrete);
+    p.position.set(px, (railY - 0.8) / 2, railZ);
+    p.castShadow = true;
+    monorailPillarGroup.add(p);
+    monorailPillarCoords.push(px);
+  }
+  root.add(monorailPillarGroup);
+  colliderRoots.push(monorailPillarGroup);
+
+  // Combined placement collider includes BOTH airports + divider curbs + bridges + hero ATC tower + monorail pillars!
+  const placementCollider = colliderRoots.length > 0 ? new AirportTerrainCollider(colliderRoots) : null;
 
   // === INTEGRATED STUNT RAMP NETWORK (All 5 full-res compressed ramp GLB packs!) ===
   const rampGroup = new THREE.Group();
@@ -942,25 +982,33 @@ export function buildWorld3D(
         })
       : null;
 
-    const groundAt = (x: number, z: number, fallback = 0): number => {
-      if (!baseCollider) return fallback;
-      const h = baseCollider.sampleGround(x, z, 36, 40);
-      return h.hit ? h.y : fallback;
-    };
+    const activeCollider = placementCollider ?? baseCollider;
 
-    const isClearOfSpawnLane = (x: number, z: number, margin = 16): boolean => {
-      // Keep the dramatic spawn sightline (1272, 820 -> 1272, 610) & central road centerline unobstructed
-      if (z > 540 && z < 885 && Math.abs(x - 1272) < 18 + margin) return false;
+    const isClearOfProtectedRoads = (x: number, z: number, margin = 10): boolean => {
+      // Keep the entire 44m Connector Boulevard & both curb dividers (X: 1244..1300) unobstructed!
+      if (x > 1236 - margin * 0.5 && x < 1308 + margin * 0.5) return false;
       // Keep repair bay clear (west edge near south plaza)
-      if (x > 960 && x < 1030 && z > 895 && z < 960) return false;
+      if (x > 1196 && x < 1260 && z > 822 && z < 872) return false;
       // Keep north/south tunnel portals and Beaver canyon portal clear
-      if (Math.hypot(x - 1272, z - 122) < 34 + margin * 0.5) return false;
-      if (Math.hypot(x - 1272, z - 1122) < 34 + margin * 0.5) return false;
-      if (Math.hypot(x - 1640, z - 166) < 42 + margin * 0.5) return false;
+      if (Math.hypot(x - 1272, z - 122) < 38 + margin * 0.5) return false;
+      if (Math.hypot(x - 1272, z - 1122) < 38 + margin * 0.5) return false;
+      if (Math.hypot(x - 1640, z - 166) < 44 + margin * 0.5) return false;
+      // Keep hero ATC Tower pad clear (1216, 400)
+      if (Math.hypot(x - 1216, z - 400) < 26 + margin * 0.4) return false;
+      // Keep ALL 3 Steel-Arch Bridge mouths & spans clear!
+      if (x > 1278 && x < 1538 && Math.abs(z - 340) < 22 + margin * 0.3) return false;
+      if (x > 1278 && x < 1468 && Math.abs(z - 610) < 24 + margin * 0.3) return false;
+      if (x > 1278 && x < 1468 && Math.abs(z - 895) < 22 + margin * 0.3) return false;
+      // Keep monorail pillars clear!
+      if (Math.abs(z - railZ) < 12 + margin * 0.3) {
+        for (const px of monorailPillarCoords) {
+          if (Math.abs(x - px) < 12 + margin * 0.3) return false;
+        }
+      }
       return true;
     };
 
-    const isClearOfAircraft = (x: number, z: number, pad = 16): boolean => {
+    const isClearOfAircraft = (x: number, z: number, pad = 14): boolean => {
       for (const ac of world.aircraft) {
         const ax = ac.x * s;
         const az = ac.y * s;
@@ -1017,6 +1065,48 @@ export function buildWorld3D(
       return true;
     };
 
+    const resolveRampBaseY = (
+      x: number,
+      z: number,
+      yaw: number,
+      halfLen: number,
+      halfWid: number,
+      isRoof: boolean,
+      forcedY?: number
+    ): number | null => {
+      if (forcedY !== undefined) return forcedY;
+      if (!activeCollider) return 0;
+      const dirX = Math.cos(yaw);
+      const dirZ = -Math.sin(yaw);
+      const sideX = -dirZ;
+      const sideZ = dirX;
+      // Sample entry, center, exit & side edges so NO entry lip floats above sloped tarmac!
+      const probes: Array<[number, number]> = [
+        [x, z],
+        [x - dirX * halfLen * 0.9, z - dirZ * halfLen * 0.9],
+        [x + dirX * halfLen * 0.9, z + dirZ * halfLen * 0.9],
+        [x + sideX * halfWid * 0.75, z + sideZ * halfWid * 0.75],
+        [x - sideX * halfWid * 0.75, z - sideZ * halfWid * 0.75],
+      ];
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const [px, pz] of probes) {
+        const g = activeCollider.sampleGround(px, pz, 36, 40);
+        if (!g.hit) {
+          if (!isInsidePavedConnectorOrPlaza(px * 10, pz * 10)) return null;
+          minY = Math.min(minY, 0);
+          maxY = Math.max(maxY, 0);
+        } else {
+          if (g.y < WATER_SURFACE_Y_M + 2.2) return null;
+          minY = Math.min(minY, g.y);
+          maxY = Math.max(maxY, g.y);
+        }
+      }
+      if (!Number.isFinite(minY)) return null;
+      if (maxY - minY > (isRoof ? 0.5 : 0.95)) return null;
+      return minY;
+    };
+
     const isRampFootprintClear = (
       x: number,
       z: number,
@@ -1024,14 +1114,13 @@ export function buildWorld3D(
       halfLen: number,
       halfWid: number,
       baseY: number,
-      isRoof: boolean,
-      allowCenterBoulevard = false
+      isRoof: boolean
     ): boolean => {
       if (!Number.isFinite(baseY)) return false;
       if (!isRoof && baseY < WATER_SURFACE_Y_M + 2.2) return false;
 
-      const approachPad = isRoof ? 2.5 : 8.5;
-      const sidePad = isRoof ? 1.2 : 2.8;
+      const approachPad = isRoof ? 2.5 : 9.0;
+      const sidePad = isRoof ? 1.2 : 3.0;
       const dirX = Math.cos(yaw);
       const dirZ = -Math.sin(yaw);
       const sideX = -dirZ;
@@ -1053,32 +1142,33 @@ export function buildWorld3D(
           // Keep strictly inside contoured playable border
           const ex = wx * 10;
           const ey = wz * 10;
-          if (ex < PLAYABLE_BOUNDS.westMinX + 80 || ex > PLAYABLE_BOUNDS.eastMaxX - 80) return false;
+          if (ex < PLAYABLE_BOUNDS.westMinX + 85 || ex > PLAYABLE_BOUNDS.eastMaxX - 85) return false;
           const yRange = getPlayableYRangeAtX(ex);
-          if (ey < yRange.minY + 90 || ey > yRange.maxY - 90) return false;
+          if (ey < yRange.minY + 95 || ey > yRange.maxY - 95) return false;
 
-          if (!allowCenterBoulevard && !isRoof && !isClearOfSpawnLane(wx, wz, 4)) return false;
+          if (!isRoof && !isClearOfProtectedRoads(wx, wz, 4)) return false;
           if (!isRoof && !isClearOfAircraft(wx, wz, 6)) return false;
 
-          if (baseCollider) {
-            const g = baseCollider.sampleGround(wx, wz, baseY + 6.5, 11);
+          if (activeCollider) {
+            const g = activeCollider.sampleGround(wx, wz, baseY + 6.5, 11);
             if (isRoof) {
-              if (!g.hit || g.ny < 0.94 || Math.abs(g.y - baseY) > 0.65) return false;
+              if (!g.hit || g.ny < 0.94 || Math.abs(g.y - baseY) > 0.6) return false;
             } else if (!g.hit) {
               if (!isInsidePavedConnectorOrPlaza(ex, ey) || Math.abs(baseY) > 1.2) return false;
             } else {
+              if (g.isBridge) return false; // Never place stunt ramps onto bridge decks!
               if (g.y < WATER_SURFACE_Y_M + 2.2) return false;
-              const maxDelta = inApproach ? 2.1 : 1.5;
+              const maxDelta = inApproach ? 1.8 : 1.1;
               if (Math.abs(g.y - baseY) > maxDelta) return false;
-              if (g.ny < 0.72) return false;
+              if (g.ny < 0.78) return false;
             }
 
-            // Reject ANY wall, building facade, hangar, tower, parapet, or cliff inside footprint/approach!
-            const wallProbeRadius = isRoof ? 1.8 : 3.2;
-            const wallCheck = baseCollider.resolveWallCircle(wx, wz, baseY + 0.75, wallProbeRadius);
+            // Reject ANY wall, building facade, hangar, tower, curb divider, guardrail, or cliff inside footprint/approach!
+            const wallProbeRadius = isRoof ? 1.8 : 3.4;
+            const wallCheck = activeCollider.resolveWallCircle(wx, wz, baseY + 0.75, wallProbeRadius);
             if (wallCheck.hit) return false;
             if (!isRoof) {
-              const highWallCheck = baseCollider.resolveWallCircle(wx, wz, baseY + 3.2, 2.2);
+              const highWallCheck = activeCollider.resolveWallCircle(wx, wz, baseY + 3.2, 2.4);
               if (highWallCheck.hit) return false;
             }
           }
@@ -1088,7 +1178,7 @@ export function buildWorld3D(
       // Reject overlap with any previously placed ramp (different floor/roof levels exempt)
       for (const other of placedRamps) {
         if (Math.abs(other.y - baseY) > 12) continue;
-        if (obbOverlaps(x, z, yaw, halfLen, halfWid, other, isRoof ? 3.5 : 6.0)) return false;
+        if (obbOverlaps(x, z, yaw, halfLen, halfWid, other, isRoof ? 3.5 : 6.5)) return false;
       }
       return true;
     };
@@ -1105,10 +1195,9 @@ export function buildWorld3D(
         sy?: number;
         sz?: number;
         isRoof?: boolean;
-        allowCenterBoulevard?: boolean;
         allowAdjust?: boolean;
         castShadow?: boolean;
-        loop?: { radius: number; halfWidth: number; entryDist: number; centerOffsetX?: number };
+        loop?: { radius: number; halfWidth: number; entryDist: number; centerOffsetX?: number; helixOffset?: number };
       }
     ): boolean => {
       if (!proto) return false;
@@ -1118,11 +1207,11 @@ export function buildWorld3D(
       const halfLen = proto.size.x * sx * 0.5;
       const halfWid = proto.size.z * sz * 0.5;
       const isRoof = Boolean(opts?.isRoof);
-      const allowCenter = Boolean(opts?.allowCenterBoulevard);
 
       const tryAt = (cx: number, cz: number, cyaw: number): number | null => {
-        const by = opts?.y ?? groundAt(cx, cz, 0);
-        if (!isRampFootprintClear(cx, cz, cyaw, halfLen, halfWid, by, isRoof, allowCenter)) return null;
+        const by = resolveRampBaseY(cx, cz, cyaw, halfLen, halfWid, isRoof, opts?.y);
+        if (by === null) return null;
+        if (!isRampFootprintClear(cx, cz, cyaw, halfLen, halfWid, by, isRoof)) return null;
         return by;
       };
 
@@ -1137,7 +1226,7 @@ export function buildWorld3D(
           [18, 0, yaw], [-18, 0, yaw], [0, 18, yaw], [0, -18, yaw],
           [32, 0, yaw], [-32, 0, yaw], [0, 32, yaw], [0, -32, yaw],
           [24, 24, yaw], [-24, 24, yaw], [24, -24, yaw], [-24, -24, yaw],
-          [0, 26, yaw + Math.PI / 2], [0, -26, yaw + Math.PI / 2],
+          [0, 28, yaw + Math.PI / 2], [0, -28, yaw + Math.PI / 2],
         ];
         for (const [ox, oz, oyaw] of offsets) {
           const candY = tryAt(x + ox, z + oz, oyaw);
@@ -1187,6 +1276,7 @@ export function buildWorld3D(
           radius: opts.loop.radius,
           halfWidth: opts.loop.halfWidth,
           entryDist: opts.loop.entryDist,
+          helixOffset: opts.loop.helixOffset ?? 0,
         });
       }
       return true;
@@ -1204,64 +1294,41 @@ export function buildWorld3D(
       return [1.85 * mult, 1.75 * mult, 1.85 * mult];
     };
 
-    // 1. SOUTH STUNT PLAZA (showcase right beside spawn — wide spacing, zero overlap!)
-    placeProto(tonyLoopProto, 1085, 1015, 0, {
-      loop: { radius: 6.2, halfWidth: 6.8, entryDist: 9, centerOffsetX: 12.2 },
-    });
-    placeProto(roundLoopProto, 1175, 1020, Math.PI / 2, {
-      loop: { radius: 10.8, halfWidth: 6.8, entryDist: 10 },
-    });
-    placeProto(circleLoopProto, 1105, 955, 0, {
-      loop: { radius: 10.4, halfWidth: 6.2, entryDist: 11, centerOffsetX: -2.2 },
-    });
-    placeProto(carArchProto, 1212, 958, Math.PI / 2);
+    const circleLoopSpec = { radius: 10.6, halfWidth: 5.5, entryDist: 16, centerOffsetX: 1.8, helixOffset: 4.45 };
+    const roundLoopSpec = { radius: 11.4, halfWidth: 6.4, entryDist: 14, centerOffsetX: 0, helixOffset: 2.8 };
+    const tonyLoopSpec = { radius: 6.2, halfWidth: 6.0, entryDist: 12, centerOffsetX: 12.0, helixOffset: 0 };
+
+    // 1. SOUTH STUNT PLAZA (showcase right beside spawn — wide spacing, zero curb/gate/aircraft overlap!)
+    placeProto(tonyLoopProto, 1082, 1020, 0, { loop: tonyLoopSpec });
+    placeProto(roundLoopProto, 1170, 1024, Math.PI / 2, { loop: roundLoopSpec });
+    placeProto(circleLoopProto, 1102, 956, 0, { loop: circleLoopSpec });
+    placeProto(carArchProto, 1192, 962, Math.PI / 2);
     if (asphalt8.size > 0) {
       const [sx, sy, sz] = a8ScaleFor('roll_china');
-      placeProto(getA8('roll_china'), 1018, 1058, 0, { sx, sy, sz });
+      placeProto(getA8('roll_china'), 1014, 1060, 0, { sx, sy, sz });
       const [m1x, m1y, m1z] = a8ScaleFor('metal');
-      placeProto(getA8('metal'), 1192, 1080, Math.PI / 2, { sx: m1x, sy: m1y, sz: m1z });
+      placeProto(getA8('metal'), 1188, 1076, Math.PI / 2, { sx: m1x, sy: m1y, sz: m1z });
       const [w1x, w1y, w1z] = a8ScaleFor('short_wood');
-      placeProto(getA8('short_wood'), 1055, 1082, Math.PI * 0.25, { sx: w1x, sy: w1y, sz: w1z });
+      placeProto(getA8('short_wood'), 1054, 1076, Math.PI * 0.25, { sx: w1x, sy: w1y, sz: w1z });
+      const [rw1x, rw1y, rw1z] = a8ScaleFor('wood');
+      placeProto(getA8('wood'), 1126, 1074, Math.PI / 2, { sx: rw1x, sy: rw1y, sz: rw1z });
     }
 
-    // 2. NORTH APRON STUNT PLAZA (X: 985..1230, Z: 155..270)
-    placeProto(circleLoopProto, 1072, 222, 0, {
-      loop: { radius: 10.4, halfWidth: 6.2, entryDist: 11, centerOffsetX: -2.2 },
-    });
-    placeProto(roundLoopProto, 1172, 215, Math.PI / 2, {
-      loop: { radius: 10.8, halfWidth: 6.8, entryDist: 10 },
-    });
-    placeProto(carArchProto, 1018, 185, Math.PI / 2);
+    // 2. NORTH APRON STUNT PLAZA (X: 980..1220, Z: 155..280 — clear of monorail pillars at Z=185!)
+    placeProto(circleLoopProto, 1078, 240, 0, { loop: circleLoopSpec });
+    placeProto(roundLoopProto, 1174, 242, Math.PI / 2, { loop: roundLoopSpec });
+    placeProto(carArchProto, 1008, 250, Math.PI / 2);
     if (asphalt8.size > 0) {
       const [rx, ry, rz] = a8ScaleFor('roll_metal_inv');
-      placeProto(getA8('roll_metal_inv'), 1125, 165, Math.PI, { sx: rx, sy: ry, sz: rz });
+      placeProto(getA8('roll_metal_inv'), 1128, 152, Math.PI, { sx: rx, sy: ry, sz: rz });
       const [wx, wy, wz] = a8ScaleFor('wood');
-      placeProto(getA8('wood'), 1205, 260, -Math.PI / 2, { sx: wx, sy: wy, sz: wz });
+      placeProto(getA8('wood'), 1204, 272, -Math.PI / 2, { sx: wx, sy: wy, sz: wz });
     }
 
-    // 3. CONNECTOR BOULEVARD FLANKS & APPROACHES (keeps spawn sightline crystal-clear!)
-    const boulevardSpecs: Array<[string, number, number, number]> = [
-      ['metal', 1244, 330, Math.PI / 2],
-      ['wood', 1300, 390, -Math.PI / 2],
-      ['short_metal', 1244, 490, Math.PI / 2],
-      ['roll_wood', 1304, 285, Math.PI / 2],
-      ['metal', 1244, 920, -Math.PI / 2],
-      ['short_wood_inv', 1302, 995, Math.PI / 2],
-      ['roll_metal', 1306, 480, -Math.PI / 2],
-    ];
-    for (const [k, x, z, yaw] of boulevardSpecs) {
-      if (!isClearOfSpawnLane(x, z, 8) || !isClearOfAircraft(x, z, 12)) continue;
-      const [sx, sy, sz] = a8ScaleFor(k, 0.92);
-      placeProto(getA8(k), x, z, yaw, { sx, sy, sz, allowAdjust: false });
-    }
-    placeProto(carArchProto, 1272, 1068, Math.PI / 2, {
-      sx: 0.92, sy: 0.9, sz: 1.0, allowCenterBoulevard: true, allowAdjust: false,
-    });
-    placeProto(carArchProto, 1272, 255, Math.PI / 2, {
-      sx: 0.92, sy: 0.9, sz: 1.0, allowCenterBoulevard: true, allowAdjust: false,
-    });
+    // (Removed misplaced connector curb/divider & highway-centerline ramps so the 44m Connector Boulevard
+    // stays 100% clear from North Tunnel to South Tunnel and every gate/bridge mouth stays wide open!)
 
-    // 4. MIDDLE OF WEST INTERNATIONAL AIRPORT (open runways, aprons & taxiways only!)
+    // 3. MIDDLE OF WEST INTERNATIONAL AIRPORT (open runways, aprons & taxiways only!)
     const intlHeroSpots: Array<{ kind: 'arch' | 'circle' | 'round' | 'tony'; x: number; z: number; yaw: number }> = [
       { kind: 'tony', x: 520, z: 540, yaw: 0 },
       { kind: 'circle', x: 340, z: 420, yaw: Math.PI / 2 },
@@ -1274,9 +1341,9 @@ export function buildWorld3D(
     ];
     for (const sp of intlHeroSpots) {
       if (sp.kind === 'arch') placeProto(carArchProto, sp.x, sp.z, sp.yaw);
-      else if (sp.kind === 'circle') placeProto(circleLoopProto, sp.x, sp.z, sp.yaw, { loop: { radius: 10.4, halfWidth: 6.2, entryDist: 11, centerOffsetX: -2.2 } });
-      else if (sp.kind === 'round') placeProto(roundLoopProto, sp.x, sp.z, sp.yaw, { loop: { radius: 10.8, halfWidth: 6.8, entryDist: 10 } });
-      else placeProto(tonyLoopProto, sp.x, sp.z, sp.yaw, { loop: { radius: 6.2, halfWidth: 6.8, entryDist: 9, centerOffsetX: 12.2 } });
+      else if (sp.kind === 'circle') placeProto(circleLoopProto, sp.x, sp.z, sp.yaw, { loop: circleLoopSpec });
+      else if (sp.kind === 'round') placeProto(roundLoopProto, sp.x, sp.z, sp.yaw, { loop: roundLoopSpec });
+      else placeProto(tonyLoopProto, sp.x, sp.z, sp.yaw, { loop: tonyLoopSpec });
     }
 
     const intlA8Spots: Array<[number, number, number, string]> = [
@@ -1300,35 +1367,35 @@ export function buildWorld3D(
       placeProto(getA8(k), x, z, yaw, { sx, sy, sz });
     }
 
-    // 5. MIDDLE OF EAST BEAVER COUNTY AIRPORT (open twin runways & aprons — clear of walls & water!)
+    // 4. MIDDLE OF EAST BEAVER COUNTY AIRPORT (open twin runways & aprons — clear of walls, bridges & water!)
     const beaverHeroSpots: Array<{ kind: 'arch' | 'circle' | 'round' | 'tony'; x: number; z: number; yaw: number }> = [
       { kind: 'tony', x: 1620, z: 540, yaw: Math.PI / 2 },
-      { kind: 'circle', x: 1520, z: 420, yaw: 0 },
+      { kind: 'circle', x: 1580, z: 420, yaw: 0 },
       { kind: 'round', x: 1790, z: 460, yaw: Math.PI / 2 },
       { kind: 'arch', x: 1660, z: 740, yaw: 0 },
-      { kind: 'arch', x: 1470, z: 810, yaw: Math.PI / 2 },
+      { kind: 'arch', x: 1495, z: 810, yaw: Math.PI / 2 },
       { kind: 'circle', x: 1850, z: 790, yaw: Math.PI / 2 },
       { kind: 'round', x: 1560, z: 910, yaw: 0 },
     ];
     for (const sp of beaverHeroSpots) {
       if (sp.kind === 'arch') placeProto(carArchProto, sp.x, sp.z, sp.yaw);
-      else if (sp.kind === 'circle') placeProto(circleLoopProto, sp.x, sp.z, sp.yaw, { loop: { radius: 10.4, halfWidth: 6.2, entryDist: 11, centerOffsetX: -2.2 } });
-      else if (sp.kind === 'round') placeProto(roundLoopProto, sp.x, sp.z, sp.yaw, { loop: { radius: 10.8, halfWidth: 6.8, entryDist: 10 } });
-      else placeProto(tonyLoopProto, sp.x, sp.z, sp.yaw, { loop: { radius: 6.2, halfWidth: 6.8, entryDist: 9, centerOffsetX: 12.2 } });
+      else if (sp.kind === 'circle') placeProto(circleLoopProto, sp.x, sp.z, sp.yaw, { loop: circleLoopSpec });
+      else if (sp.kind === 'round') placeProto(roundLoopProto, sp.x, sp.z, sp.yaw, { loop: roundLoopSpec });
+      else placeProto(tonyLoopProto, sp.x, sp.z, sp.yaw, { loop: tonyLoopSpec });
     }
 
     const beaverA8Spots: Array<[number, number, number, string]> = [
-      [1460, 290, 0, 'roll_china'],
-      [1640, 310, Math.PI / 2, 'metal'],
+      [1580, 290, 0, 'roll_china'],
+      [1680, 310, Math.PI / 2, 'metal'],
       [1820, 290, Math.PI, 'wood'],
-      [1430, 560, Math.PI / 2, 'short_metal'],
+      [1490, 560, Math.PI / 2, 'short_metal'],
       [1740, 610, 0, 'roll_metal'],
       [1910, 580, -Math.PI / 2, 'short_wood'],
-      [1520, 690, Math.PI / 4, 'roll_wood_inv'],
+      [1540, 690, Math.PI / 4, 'roll_wood_inv'],
       [1770, 890, Math.PI, 'roll_china_rev'],
       [1650, 940, 0, 'roll_metal_inv'],
       [1890, 920, Math.PI / 2, 'short_metal_inv'],
-      [1440, 920, 0, 'wood'],
+      [1490, 920, 0, 'wood'],
       [1900, 360, -Math.PI / 2, 'short_wood_inv'],
     ];
     for (const [x, z, yaw, k] of beaverA8Spots) {
@@ -1336,7 +1403,7 @@ export function buildWorld3D(
       placeProto(getA8(k), x, z, yaw, { sx, sy, sz });
     }
 
-    // 6. ON TOP OF REAL FLAT BUILDING ROOFTOPS (strict full-footprint roof check!)
+    // 5. ON TOP OF REAL FLAT BUILDING ROOFTOPS (strict full-footprint roof check!)
     if (baseCollider) {
       const intlRoofs = baseCollider.findFlatRooftopSpots({
         minX: 110,
@@ -1393,32 +1460,11 @@ export function buildWorld3D(
     colliderRoots.push(rampGroup);
   }
 
-  // === VISIBLE PERIMETER WALLS, SECURITY FENCES, TERRITORIAL GATES & OVERWATER BRIDGES ===
-  const perimeterBuilt = buildPerimeterAndBridges(mats, baseCollider);
-  root.add(perimeterBuilt.visualGroup);
-  root.add(perimeterBuilt.colliderGroup);
-  if (perimeterBuilt.bridgeCount > 0) {
-    colliderRoots.push(perimeterBuilt.colliderGroup);
-  }
-
-  // === Extracted Real 3D Flagship ATC Control Tower (58m tall vs 48m Godzilla!) ===
-  const towerBeacons: THREE.Mesh[] = [];
-  if (extraAssets?.airportTowerTemplate) {
-    const heroTower = instantiateAirportTower(extraAssets.airportTowerTemplate, 58);
-    heroTower.group.position.set(1216, 0, 400);
-    root.add(heroTower.group);
-    colliderRoots.push(heroTower.group);
-    towerBeacons.push(heroTower.beacon);
-  }
-
-  // Bake FINAL solid 3D triangle collider covering BOTH airports + ALL stunt ramps + 360° loops + ALL solid bridges + ATC tower!
+  // Bake FINAL solid 3D triangle collider covering BOTH airports + ALL stunt ramps + 360° loops + ALL solid bridges + curbs + ATC tower + monorail pillars!
   const collider = colliderRoots.length > 0 ? new AirportTerrainCollider(colliderRoots, stuntLoops) : null;
 
-  // === Elevated Inter-Airport Monorail Bridge linking BOTH 1:1 Real 3D Airports ===
+  // === Elevated Inter-Airport Monorail Bridge Deck & Shuttle ===
   let monorailShuttle: THREE.Group | null = null;
-  const railZ = 185; // spans the north approach across both real airports
-  const railY = 20.0;
-  const railCenterX = 1272;
   const beam = new THREE.Mesh(new THREE.BoxGeometry(920, 1.5, 3.8), mats.terminalConcrete);
   beam.position.set(railCenterX, railY - 0.75, railZ);
   beam.receiveShadow = true;
@@ -1431,14 +1477,6 @@ export function buildWorld3D(
   const railLineN = railLine.clone();
   railLineN.position.z = railZ - 1.95;
   root.add(railLineN);
-  const pillarGeo = new THREE.CylinderGeometry(1.25, 1.5, railY - 0.8, 8);
-  for (let px = 840; px <= 1700; px += 86) {
-    if (px > 1230 && px < 1315) continue; // Keep central Connector Highway 100% clear!
-    const p = new THREE.Mesh(pillarGeo, mats.towerConcrete);
-    p.position.set(px, (railY - 0.8) / 2, railZ);
-    p.castShadow = true;
-    root.add(p);
-  }
   if (beaverCatalog) {
     const train = new THREE.Group();
     const eng = instantiateBeaverAsset(beaverCatalog, 'monorail_engine', 4.4, 'height', { castShadow: true });
@@ -1772,7 +1810,7 @@ export function buildWorld3D(
 
   // === High-Mast Airport Floodlight Towers along Connector Highway & Ramp Plazas ===
   const mastCoords: Array<[number, number]> = [
-    [1246, 220], [1298, 220],
+    [1246, 178], [1298, 220],
     [1246, 400], [1298, 400],
     [1246, 580], [1298, 580],
     [1246, 760], [1298, 760],

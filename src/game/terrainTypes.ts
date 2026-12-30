@@ -40,6 +40,8 @@ export interface StuntLoopVolume {
   halfWidth: number;
   /** Half-length of entry/exit activation distance from loop center */
   entryDist: number;
+  /** Half lateral corkscrew shift in 3D meters between entry and exit tracks (0 for flat vertical loops) */
+  helixOffset?: number;
 }
 
 /**
