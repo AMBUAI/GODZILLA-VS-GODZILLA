@@ -1,4 +1,4 @@
-import { Camera, Crosshair, Droplets, Flame, Pause, ShieldAlert, Bomb, Rocket, Disc } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bomb, Crosshair, Disc, Droplets, Eye, Flame, Pause, Rocket, ShieldAlert } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { WORLD_HEIGHT, WORLD_WIDTH } from '../game/airport';
 import type { GameSettings, HudSnapshot, InputState, WeaponId } from '../game/types';
@@ -166,7 +166,14 @@ export function GameHUD({
   ];
 
   const visualWheelRot = wheelPointerId.current !== null ? wheelDeg : hud.steeringVisual * 95;
-  const cameraLabel = hud.cameraMode === 'FIRST_PERSON' ? '1ST' : hud.cameraMode === 'TOP_DOWN' ? 'TOP' : '3RD';
+  const cameraLabel =
+    hud.cameraMode === 'FIRST_PERSON' ? '1ST'
+    : hud.cameraMode === 'FRONT_VIEW' ? 'FRONT'
+    : 'REAR';
+  const cameraIcon =
+    hud.cameraMode === 'FIRST_PERSON' ? <Eye className="w-4 h-4 text-sky-300" />
+    : hud.cameraMode === 'FRONT_VIEW' ? <ArrowDown className="w-4 h-4 text-amber-300" />
+    : <ArrowUp className="w-4 h-4 text-white" />;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 overflow-hidden select-none">
@@ -264,11 +271,12 @@ export function GameHUD({
           <button
             type="button"
             onClick={onCycleCamera}
-            title="Switch Camera"
-            className="min-w-[44px] h-[42px] px-2 bg-slate-900/80 hover:bg-slate-800 border border-slate-500/70 rounded flex flex-col items-center justify-center text-white cursor-pointer"
+            title={`Switch Camera (${cameraLabel})`}
+            aria-label={`Switch camera view, current: ${cameraLabel}`}
+            className="min-w-[46px] h-[42px] px-2 bg-slate-900/80 hover:bg-slate-800 active:scale-95 border border-slate-500/70 rounded flex flex-col items-center justify-center text-white cursor-pointer transition-transform"
           >
-            <Camera className="w-4 h-4" />
-            <span className="text-[7px] font-mono-hud leading-none mt-0.5">{cameraLabel}</span>
+            {cameraIcon}
+            <span className="text-[7px] font-mono-hud leading-none mt-0.5 tracking-wider">{cameraLabel}</span>
           </button>
 
           <button

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { GameAudio } from '../audio';
-import type { GodzillaState, PlayerCar, WeatherState } from '../types';
+import type { CameraMode, GodzillaState, PlayerCar, WeatherState } from '../types';
 import { WORLD_SCALE } from './models';
 
 // ── Shared deterministic puddle noise (mirrors GLSL samplePuddleField) ───────
@@ -132,7 +132,7 @@ export interface StormUpdateParams {
   time: number;
   weather: WeatherState;
   camera: THREE.PerspectiveCamera;
-  cameraMode: 'FIRST_PERSON' | 'THIRD_PERSON' | 'TOP_DOWN';
+  cameraMode: CameraMode;
   car: PlayerCar;
   carBraking: boolean;
   gz: GodzillaState;
@@ -1130,12 +1130,12 @@ export class StormSystem {
     rm.uLightning.value = lf;
     rm.uRain.value = weather.rainIntensity;
     rm.uOpacityMul.value =
-      cameraMode === 'TOP_DOWN' ? 0.58 : cameraMode === 'FIRST_PERSON' ? 0.72 : 1.0;
+      cameraMode === 'FIRST_PERSON' ? 0.72 : cameraMode === 'FRONT_VIEW' ? 0.92 : 1.0;
 
     // ── 5. Volumetric Ground-Level Mist (billboards facing camera horizontally) ─
     const mistSpan = 320;
     const halfMist = mistSpan * 0.5;
-    this.mistMat.opacity = cameraMode === 'TOP_DOWN' ? 0.14 : 0.24 + lf * 0.12;
+    this.mistMat.opacity = 0.24 + lf * 0.12;
     _quat.setFromAxisAngle(_up, Math.atan2(camPos.x - carWX, camPos.z - carWZ));
     for (let i = 0; i < MIST_COUNT; i++) {
       const spd = this.mistSpeeds[i] * (0.6 + windStrength * 0.8);
@@ -1219,7 +1219,7 @@ export class StormSystem {
 
     // ── 7. Volumetric Headlight Cones ──────────────────────────────────────
     this.headlightConeMat.uniforms.uOpacity.value =
-      cameraMode === 'TOP_DOWN' ? 0.12 : cameraMode === 'FIRST_PERSON' ? 0.55 : 1.0;
+      cameraMode === 'FIRST_PERSON' ? 0.55 : cameraMode === 'FRONT_VIEW' ? 0.62 : 1.0;
     for (let i = 0; i < this.headlightCones.length; i++) {
       this.headlightCones[i].visible = cameraMode !== 'FIRST_PERSON';
     }

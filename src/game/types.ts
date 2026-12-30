@@ -1,6 +1,6 @@
 export type AppScreen = 'DASHBOARD' | 'CINEMATIC' | 'PLAYING' | 'PAUSED' | 'GAME_OVER' | 'VICTORY';
 
-export type CameraMode = 'THIRD_PERSON' | 'FIRST_PERSON' | 'TOP_DOWN';
+export type CameraMode = 'FIRST_PERSON' | 'REAR_VIEW' | 'FRONT_VIEW';
 
 export type TransmissionMode = 'AUTO' | 'MANUAL';
 

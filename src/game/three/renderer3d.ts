@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { GodzillaGameEngine } from '../engine';
+import type { CameraMode } from '../types';
 import {
   instantiateDriver,
   instantiateGodzilla,
@@ -29,6 +30,8 @@ const _gzWorldPos = new THREE.Vector3();
 const _gzBreathImpactPos = new THREE.Vector3();
 const _leftFootPos = new THREE.Vector3();
 const _rightFootPos = new THREE.Vector3();
+const _camOrigin = new THREE.Vector3();
+const _camSafePos = new THREE.Vector3();
 const _jawPos = new THREE.Vector3();
 const _mouthForward = new THREE.Vector3();
 const _samplePos = new THREE.Vector3();
@@ -36,6 +39,19 @@ const _deltaQ = new THREE.Quaternion();
 const _axis = new THREE.Vector3();
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
+
+const CAM_TRANSITION_DURATION = 0.3;
+
+function wrapAngleDiff(from: number, to: number): number {
+  let d = to - from;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+function dampAngle(cur: number, target: number, lambda: number, dt: number): number {
+  return cur + wrapAngleDiff(cur, target) * (1 - Math.exp(-lambda * dt));
+}
 
 const MAX_PARTICLES = 260;
 const MAX_PROJECTILES = 140;
@@ -121,10 +137,18 @@ export class GameRenderer3D {
   private readonly skidInst: THREE.InstancedMesh;
   private readonly shockwavePool: Array<THREE.Mesh>;
 
-  // Camera damping state
+  // Camera damping, heading & transition state
   private camPos = new THREE.Vector3(95, 10, 202);
   private camLook = new THREE.Vector3(120, 4, 202);
+  private camYaw = 0;
+  private camFov = 60;
   private camInitialized = false;
+  private lastCamMode: CameraMode = 'REAR_VIEW';
+  private transitionFromMode: CameraMode = 'REAR_VIEW';
+  private transitionT = 1;
+  private transFromPos = new THREE.Vector3();
+  private transFromLook = new THREE.Vector3();
+  private transFromFov = 60;
   private prevWorldRef: unknown = null;
   private lastCarX = 0;
   private lastCarY = 0;
@@ -589,8 +613,10 @@ export class GameRenderer3D {
     applyDelta(b.leftArm, 1, 0, 0, steer * 0.14);
     applyDelta(b.rightArm, 1, 0, 0, -steer * 0.14);
 
-    // Hide driver cleanly in FIRST_PERSON so cockpit camera never clips inside the model
-    drv.scene.visible = engine.cameraMode !== 'FIRST_PERSON';
+    // Preserve driver model; hide only while camera eye is seated inside cockpit cabin
+    const insideCockpit =
+      engine.cameraMode === 'FIRST_PERSON' && (this.transitionT >= 1 || this.transitionT >= 0.82);
+    drv.scene.visible = !insideCockpit;
   }
 
   /**
@@ -879,8 +905,7 @@ export class GameRenderer3D {
     const lf = engine.weather.lightningFlash;
     const lAngle = engine.weather.lightningDirAngle ?? -1.1;
     const carBraking = inp.brake > 0.1 || inp.handbrake || car.isDrifting;
-    const isTopDown = engine.cameraMode === 'TOP_DOWN';
-    const baseFog = isTopDown ? 0.00058 : 0.00105;
+    const baseFog = 0.00105;
     const fog = this.scene.fog as THREE.FogExp2;
     fog.density = Math.max(0.00035, baseFog * (1.0 - lf * 0.24) + (engine.weather.rainIntensity - 0.7) * 0.00022);
     fog.color.setHex(lf > 0.25 ? 0x243b5c : 0x0d1726);
@@ -942,6 +967,116 @@ export class GameRenderer3D {
     this.renderer.render(this.scene, this.camera);
   }
 
+  /**
+   * Fast zero-GC anti-clipping check for third-person cameras against building AABBs
+   * and terrain elevation so the camera never clips inside ground, walls, or the R32.
+   */
+  private resolveCameraObstacles(
+    engine: GodzillaGameEngine,
+    cx: number,
+    cy: number,
+    cz: number,
+    desired: THREE.Vector3,
+    out: THREE.Vector3
+  ): void {
+    const s = WORLD_SCALE;
+    out.copy(desired);
+
+    // Ray origin near center of R32 roof/cabin
+    _camOrigin.set(cx, cy + 1.55, cz);
+    const dx = desired.x - _camOrigin.x;
+    const dy = desired.y - _camOrigin.y;
+    const dz = desired.z - _camOrigin.z;
+    const rayLen = Math.hypot(dx, dy, dz);
+
+    if (rayLen > 0.01) {
+      let bestT = 1.0;
+      let hitBuildingHeight = 0;
+      const pad = 0.85;
+      const buildings = engine.world.buildings;
+
+      for (let i = 0; i < buildings.length; i++) {
+        const b = buildings[i];
+        if (b.destroyed) continue;
+        const minX = b.x * s - pad;
+        const maxX = (b.x + b.w) * s + pad;
+        const minZ = b.y * s - pad;
+        const maxZ = (b.y + b.h) * s + pad;
+        const maxY = Math.max(4.5, b.height * s) + pad;
+
+        // Quick reject far buildings (keeps mobile frame cost near zero)
+        const bCx = (minX + maxX) * 0.5;
+        const bCz = (minZ + maxZ) * 0.5;
+        const bRx = (maxX - minX) * 0.5 + rayLen + 2;
+        const bRz = (maxZ - minZ) * 0.5 + rayLen + 2;
+        if (Math.abs(cx - bCx) > bRx || Math.abs(cz - bCz) > bRz) continue;
+
+        // Slab intersection for ray segment [_camOrigin -> desired] against AABB
+        let tMin = 0;
+        let tMax = bestT;
+
+        if (Math.abs(dx) < 1e-5) {
+          if (_camOrigin.x < minX || _camOrigin.x > maxX) continue;
+        } else {
+          let t1 = (minX - _camOrigin.x) / dx;
+          let t2 = (maxX - _camOrigin.x) / dx;
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          tMin = Math.max(tMin, t1);
+          tMax = Math.min(tMax, t2);
+          if (tMin > tMax) continue;
+        }
+
+        if (Math.abs(dz) < 1e-5) {
+          if (_camOrigin.z < minZ || _camOrigin.z > maxZ) continue;
+        } else {
+          let t1 = (minZ - _camOrigin.z) / dz;
+          let t2 = (maxZ - _camOrigin.z) / dz;
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          tMin = Math.max(tMin, t1);
+          tMax = Math.min(tMax, t2);
+          if (tMin > tMax) continue;
+        }
+
+        if (Math.abs(dy) < 1e-5) {
+          if (_camOrigin.y < -0.5 || _camOrigin.y > maxY) continue;
+        } else {
+          let t1 = (-0.5 - _camOrigin.y) / dy;
+          let t2 = (maxY - _camOrigin.y) / dy;
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          tMin = Math.max(tMin, t1);
+          tMax = Math.min(tMax, t2);
+          if (tMin > tMax) continue;
+        }
+
+        if (tMin > 0 && tMin < bestT) {
+          bestT = tMin;
+          hitBuildingHeight = maxY;
+        }
+      }
+
+      if (bestT < 1.0) {
+        const pullT = Math.max(0.18, bestT - 0.08);
+        out.set(_camOrigin.x + dx * pullT, _camOrigin.y + dy * pullT, _camOrigin.z + dz * pullT);
+        // Prevent pulled-in camera from clipping inside the R32 chassis
+        const hDist = Math.hypot(out.x - cx, out.z - cz);
+        if (hDist < 4.8) {
+          const lift = Math.min(9.5, Math.max(out.y, Math.min(hitBuildingHeight + 1.2, cy + 7.2)));
+          out.y = Math.max(out.y, lift);
+        }
+      }
+    }
+
+    // Keep camera safely above tarmac, hills & ramps
+    if (engine.terrainCollider) {
+      const groundY = engine.terrainCollider.sampleGround(out.x, out.z, out.y + 4, 30).y;
+      if (out.y < groundY + 1.55) out.y = groundY + 1.55;
+    } else if (out.y < 1.55) {
+      out.y = 1.55;
+    }
+    // Never dip below the car chassis plane
+    if (out.y < cy + 1.45) out.y = cy + 1.45;
+  }
+
   private updateCamera(
     engine: GodzillaGameEngine,
     dt: number,
@@ -956,13 +1091,53 @@ export class GameRenderer3D {
     const mode = engine.cameraMode;
     const cos = Math.cos(car.angle);
     const sin = Math.sin(car.angle);
-    const shakeAmt = engine.screenShake * 0.08;
+    const shakeAmt = engine.screenShake * 0.065;
     const sx = shakeAmt > 0 ? (Math.random() - 0.5) * shakeAmt : 0;
     const sy = shakeAmt > 0 ? (Math.random() - 0.5) * shakeAmt : 0;
 
+    // Trigger short, smooth transition on perspective switch (no abrupt snap!)
+    if (!this.camInitialized) {
+      this.camYaw = car.angle;
+      this.lastCamMode = mode;
+      this.transitionFromMode = mode;
+      this.transitionT = 1;
+      this.camInitialized = true;
+      const initDist = mode === 'FRONT_VIEW' ? 10.4 : -10.6;
+      this.camPos.set(cx + cos * initDist, cy + 3.8, cz + sin * initDist);
+      this.camLook.set(cx + cos * (mode === 'FRONT_VIEW' ? 0.5 : 11), cy + 1.6, cz + sin * (mode === 'FRONT_VIEW' ? 0.5 : 11));
+      this.camFov = mode === 'FIRST_PERSON' ? 68 : 60;
+    } else if (mode !== this.lastCamMode) {
+      this.transFromPos.copy(this.camera.position);
+      this.transFromLook.copy(this.camLook);
+      this.transFromFov = this.camera.fov;
+      this.transitionFromMode = this.lastCamMode;
+      this.lastCamMode = mode;
+      this.transitionT = 0;
+    }
+
+    if (this.transitionT < 1) {
+      this.transitionT = Math.min(1, this.transitionT + dt / CAM_TRANSITION_DURATION);
+    }
+    const eased = 1 - Math.pow(1 - this.transitionT, 3);
+
+    // Smooth shortest-angle heading tracking for crisp drift/turn following with zero wrap snap
+    this.camYaw = dampAngle(this.camYaw, car.angle, mode === 'FRONT_VIEW' ? 9.5 : 8.0, dt);
+    const yawCos = Math.cos(this.camYaw);
+    const yawSin = Math.sin(this.camYaw);
+
+    const speedFrac = Math.min(1, car.speedKmh / 240);
+    const airFactor = Math.min(1, car.z / 160);
+
+    let targetFov = 60;
+
     if (mode === 'FIRST_PERSON') {
-      this.cockpit.root.visible = true;
-      this.carBodyGroup.visible = false;
+      // Realistic R32 driver's eye level inside the cockpit
+      const eyeYBase = Math.max(cy + 1.24, 1.05);
+      _vA.set(cx + cos * 0.34, eyeYBase, cz + sin * 0.34);
+      _vB.set(cx + cos * 42, eyeYBase - 0.1 + car.bodyPitch * 14, cz + sin * 42);
+      targetFov = 66 + speedFrac * 8 + Math.min(5, car.z / 50);
+
+      // Update cockpit telemetry every frame while active or entering cockpit
       this.cockpit.update({
         steerVisual: car.steerAngle,
         wiperAngle: car.wiperAngle,
@@ -981,60 +1156,89 @@ export class GameRenderer3D {
         time: engine.weather.time,
       });
 
-      this.camera.position.set(cx + cos * 0.36 + sx, cy + 1.24 + sy, cz + sin * 0.36);
-      _vC.set(cx + cos * 42, cy + 1.12 + car.bodyPitch * 14, cz + sin * 42);
-      this.camera.lookAt(_vC);
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 66 + (car.speedKmh / 240) * 8 + Math.min(6, car.z / 45), 6, dt);
-      this.camera.updateProjectionMatrix();
-      this.camInitialized = false;
-      return;
-    }
-
-    this.cockpit.root.visible = false;
-    this.carBodyGroup.visible = true;
-
-    if (mode === 'TOP_DOWN') {
-      const targetPos = _vA.set(cx - cos * 6, cy + 56 + (car.speedKmh / 240) * 14, cz - sin * 6);
-      const targetLook = _vB.set(cx + cos * 6, cy, cz + sin * 6);
-      if (!this.camInitialized) {
-        this.camPos.copy(targetPos);
-        this.camLook.copy(targetLook);
-        this.camInitialized = true;
+      const showCabin = eased >= 0.82 || this.transitionT >= 1;
+      this.cockpit.root.visible = showCabin;
+      this.carBodyGroup.visible = !showCabin;
+      if (showCabin) {
+        this.cockpit.root.rotation.z = THREE.MathUtils.clamp(-car.bodyRoll * 0.16, -0.09, 0.09);
       }
-      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, targetPos.x, 7, dt);
-      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, targetPos.y, 7, dt);
-      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, targetPos.z, 7, dt);
-      this.camLook.x = THREE.MathUtils.damp(this.camLook.x, targetLook.x, 10, dt);
-      this.camLook.y = THREE.MathUtils.damp(this.camLook.y, targetLook.y, 10, dt);
-      this.camLook.z = THREE.MathUtils.damp(this.camLook.z, targetLook.z, 10, dt);
-      this.camera.position.set(this.camPos.x + sx, this.camPos.y + sy, this.camPos.z);
-      this.camera.lookAt(this.camLook);
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 54, 5, dt);
-      this.camera.updateProjectionMatrix();
-      return;
-    }
 
-    const airFactor = Math.min(1, car.z / 160);
-    const followDist = 10.6 + (car.speedKmh / 240) * 2.8 + airFactor * 5.2;
-    const followHeight = 4.2 + airFactor * 3.4;
-    const targetPos = _vA.set(cx - cos * followDist, Math.max(1.8, cy + followHeight), cz - sin * followDist);
-    const targetLook = _vB.set(cx + cos * 11, cy + 1.8 - airFactor * 2.2, cz + sin * 11);
+      if (this.transitionT < 1) {
+        this.camPos.lerpVectors(this.transFromPos, _vA, eased);
+        this.camLook.lerpVectors(this.transFromLook, _vB, eased);
+        this.camFov = THREE.MathUtils.lerp(this.transFromFov, targetFov, eased);
+      } else {
+        this.camPos.copy(_vA);
+        this.camLook.copy(_vB);
+        this.camFov = THREE.MathUtils.damp(this.camFov, targetFov, 7, dt);
+      }
+    } else if (mode === 'FRONT_VIEW') {
+      // Front third-person view: travels backwards ahead of the R32 facing back at its front fascia
+      const leavingCockpit = this.transitionFromMode === 'FIRST_PERSON' && eased < 0.14;
+      this.cockpit.root.visible = leavingCockpit;
+      this.carBodyGroup.visible = !leavingCockpit;
+      this.cockpit.root.rotation.z = 0;
 
-    if (!this.camInitialized) {
-      this.camPos.copy(targetPos);
-      this.camLook.copy(targetLook);
-      this.camInitialized = true;
+      const leadDist = 10.4 + speedFrac * 2.4 + airFactor * 4.4;
+      const leadHeight = 3.55 + airFactor * 2.6;
+      // Anchor tightly to real-time car position so camera always stays ahead even at top speed!
+      _vA.set(cx + yawCos * leadDist, Math.max(1.65, cy + leadHeight), cz + yawSin * leadDist);
+      this.resolveCameraObstacles(engine, cx, cy, cz, _vA, _camSafePos);
+      _vB.set(cx + cos * 0.45, cy + 1.32 - airFactor * 0.8, cz + sin * 0.45);
+      targetFov = 58 + speedFrac * 7 + airFactor * 6;
+
+      if (this.transitionT < 1) {
+        this.camPos.lerpVectors(this.transFromPos, _camSafePos, eased);
+        this.camLook.lerpVectors(this.transFromLook, _vB, eased);
+        this.camFov = THREE.MathUtils.lerp(this.transFromFov, targetFov, eased);
+      } else {
+        // High damping rate prevents the car from overtaking the camera while keeping motion silky
+        this.camPos.x = THREE.MathUtils.damp(this.camPos.x, _camSafePos.x, 14, dt);
+        this.camPos.y = THREE.MathUtils.damp(this.camPos.y, _camSafePos.y, 10, dt);
+        this.camPos.z = THREE.MathUtils.damp(this.camPos.z, _camSafePos.z, 14, dt);
+        // Hard safety floor so the car never approaches past minimum front clearance
+        const frontDot = (this.camPos.x - cx) * cos + (this.camPos.z - cz) * sin;
+        if (frontDot < 5.6 && Math.hypot(this.camPos.x - cx, this.camPos.z - cz) < 8.5) {
+          this.camPos.x = _camSafePos.x;
+          this.camPos.z = _camSafePos.z;
+        }
+        this.camLook.x = THREE.MathUtils.damp(this.camLook.x, _vB.x, 14, dt);
+        this.camLook.y = THREE.MathUtils.damp(this.camLook.y, _vB.y, 12, dt);
+        this.camLook.z = THREE.MathUtils.damp(this.camLook.z, _vB.z, 14, dt);
+        this.camFov = THREE.MathUtils.damp(this.camFov, targetFov, 6, dt);
+      }
+    } else {
+      // REAR_VIEW: Smooth rear third-person chase camera facing forward along travel direction
+      const leavingCockpit = this.transitionFromMode === 'FIRST_PERSON' && eased < 0.14;
+      this.cockpit.root.visible = leavingCockpit;
+      this.carBodyGroup.visible = !leavingCockpit;
+      this.cockpit.root.rotation.z = 0;
+
+      const followDist = 10.6 + speedFrac * 2.6 + airFactor * 4.8;
+      const followHeight = 3.9 + airFactor * 3.0;
+      _vA.set(cx - yawCos * followDist, Math.max(1.8, cy + followHeight), cz - yawSin * followDist);
+      this.resolveCameraObstacles(engine, cx, cy, cz, _vA, _camSafePos);
+      _vB.set(cx + cos * 11.5, cy + 1.75 - airFactor * 1.9, cz + sin * 11.5);
+      targetFov = 60 + speedFrac * 10 + airFactor * 7;
+
+      if (this.transitionT < 1) {
+        this.camPos.lerpVectors(this.transFromPos, _camSafePos, eased);
+        this.camLook.lerpVectors(this.transFromLook, _vB, eased);
+        this.camFov = THREE.MathUtils.lerp(this.transFromFov, targetFov, eased);
+      } else {
+        this.camPos.x = THREE.MathUtils.damp(this.camPos.x, _camSafePos.x, 10, dt);
+        this.camPos.y = THREE.MathUtils.damp(this.camPos.y, _camSafePos.y, 8.0, dt);
+        this.camPos.z = THREE.MathUtils.damp(this.camPos.z, _camSafePos.z, 10, dt);
+        this.camLook.x = THREE.MathUtils.damp(this.camLook.x, _vB.x, 12, dt);
+        this.camLook.y = THREE.MathUtils.damp(this.camLook.y, _vB.y, 12, dt);
+        this.camLook.z = THREE.MathUtils.damp(this.camLook.z, _vB.z, 12, dt);
+        this.camFov = THREE.MathUtils.damp(this.camFov, targetFov, 5.5, dt);
+      }
     }
-    this.camPos.x = THREE.MathUtils.damp(this.camPos.x, targetPos.x, 7.5, dt);
-    this.camPos.y = THREE.MathUtils.damp(this.camPos.y, targetPos.y, 6.2, dt);
-    this.camPos.z = THREE.MathUtils.damp(this.camPos.z, targetPos.z, 7.5, dt);
-    this.camLook.x = THREE.MathUtils.damp(this.camLook.x, targetLook.x, 11, dt);
-    this.camLook.y = THREE.MathUtils.damp(this.camLook.y, targetLook.y, 11, dt);
-    this.camLook.z = THREE.MathUtils.damp(this.camLook.z, targetLook.z, 11, dt);
 
     this.camera.position.set(this.camPos.x + sx, this.camPos.y + sy, this.camPos.z);
     this.camera.lookAt(this.camLook);
-    this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 60 + (car.speedKmh / 240) * 11 + airFactor * 8, 5, dt);
+    this.camera.fov = this.camFov;
     this.camera.updateProjectionMatrix();
   }
 

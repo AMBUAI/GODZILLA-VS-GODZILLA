@@ -301,7 +301,7 @@ export class GodzillaGameEngine {
   public godzilla: GodzillaState;
   public weapons: Record<WeaponId, WeaponState>;
   public launcherAmmoType: LauncherAmmoType = 'ROCKET';
-  public cameraMode: CameraMode = 'THIRD_PERSON';
+  public cameraMode: CameraMode = 'REAR_VIEW';
   public projectiles: Projectile[] = [];
   public mines: Landmine[] = [];
   public oilTrail: OilNode[] = [];
@@ -546,7 +546,7 @@ export class GodzillaGameEngine {
   }
 
   public cycleCamera(): void {
-    const order: CameraMode[] = ['THIRD_PERSON', 'FIRST_PERSON', 'TOP_DOWN'];
+    const order: CameraMode[] = ['FIRST_PERSON', 'REAR_VIEW', 'FRONT_VIEW'];
     const idx = order.indexOf(this.cameraMode);
     this.cameraMode = order[(idx + 1) % order.length];
   }

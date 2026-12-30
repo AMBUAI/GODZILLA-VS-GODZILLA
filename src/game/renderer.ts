@@ -45,11 +45,11 @@ export class GameRenderer {
       ctx.translate((Math.random() - 0.5) * s * 1.6, (Math.random() - 0.5) * s * 1.4);
     }
 
-    if (engine.cameraMode === 'TOP_DOWN') {
-      this.renderTopDown(ctx, engine, width, height, brakePressed);
-    } else if (engine.cameraMode === 'FIRST_PERSON') {
+    if (engine.cameraMode === 'FIRST_PERSON') {
       this.renderPerspectiveWorld(ctx, engine, width, height, true, brakePressed);
       this.renderCockpitOverlay(ctx, engine, width, height);
+    } else if (engine.cameraMode === 'FRONT_VIEW') {
+      this.renderTopDown(ctx, engine, width, height, brakePressed);
     } else {
       this.renderPerspectiveWorld(ctx, engine, width, height, false, brakePressed);
     }
