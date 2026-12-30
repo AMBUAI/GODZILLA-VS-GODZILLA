@@ -355,12 +355,24 @@ export class GodzillaGameEngine {
     if (!this.terrainCollider) return false;
     // Solid visible paved connector embankment & plazas are ALWAYS dry land!
     if (isInsidePavedConnectorOrPlaza(x, y) && z >= -8) return false;
-    const hit = this.terrainCollider.sampleGround(x * 0.1, y * 0.1, Math.max(z * 0.1, 4), 12);
+    const xm = x * 0.1;
+    const zm = y * 0.1;
+    const maxY = Math.max(z * 0.1, 4);
+    const hit = this.terrainCollider.sampleGround(xm, zm, maxY, 12);
     if (hit.hit) {
       return hit.y < WATER_SURFACE_Y_M + 1.25;
     }
-    // Missing ground hit outside paved connector/plaza embankments = open ocean/river water!
-    return true;
+    // Missing center hit can happen over tiny 0.2m GLB mesh seams — confirm with a 4-point cross
+    // so minor seams NEVER teleport the player backwards across the airport!
+    const offsets: Array<[number, number]> = [
+      [1.6, 0], [-1.6, 0], [0, 1.6], [0, -1.6],
+    ];
+    let wetCount = 0;
+    for (const [ox, oz] of offsets) {
+      const p = this.terrainCollider.sampleGround(xm + ox, zm + oz, maxY, 12);
+      if (!p.hit || p.y < WATER_SURFACE_Y_M + 1.25) wetCount++;
+    }
+    return wetCount >= 3;
   }
 
   private sampleSurface(x: number, y: number, currentZ: number): {
@@ -730,10 +742,10 @@ export class GodzillaGameEngine {
       const tDirZ = loop.dirZ * al.sign;
       const rightX = -tDirZ;
       const rightZ = tDirX;
-      // Match the true GLB corkscrew lateral shift between entry and exit tracks
+      // Match the true GLB corkscrew lateral shift between entry and exit tracks for both directions
       const hOff = loop.helixOffset ?? 0;
       const progress = clamp(al.theta / (Math.PI * 2), 0, 1);
-      const spiral = (-hOff + progress * hOff * 2) * al.sign;
+      const spiral = -hOff + progress * hOff * 2;
       const along = Math.sin(al.theta) * loop.radius;
       const height = loop.baseY + (1 - Math.cos(al.theta)) * loop.radius;
 
@@ -790,28 +802,30 @@ export class GodzillaGameEngine {
     c.inLoop = false;
     c.loopPitch = 0;
 
-    // Check smooth physical entry into any 360-degree vertical stunt loop (either direction!)
-    if (this.loopCooldown <= 0 && this.terrainCollider?.stuntLoops && c.speedKmh >= 20) {
+    // Check intentional, aligned entry into any 360-degree vertical stunt loop (either direction!)
+    // Tight gate & heading check ensures driving near/past the side of a loop never snaps or spins the car.
+    if (this.loopCooldown <= 0 && this.terrainCollider?.stuntLoops && c.speedKmh >= 42) {
       const carWmX = c.x * 0.1;
       const carWmZ = c.y * 0.1;
       const carWmY = c.z * 0.1;
       const fwdX = Math.cos(c.angle);
       const fwdZ = Math.sin(c.angle);
       for (const lp of this.terrainCollider.stuntLoops) {
-        if (Math.abs(carWmY - lp.baseY) > 5.0) continue;
+        if (Math.abs(carWmY - lp.baseY) > 3.2) continue;
         const dx = carWmX - lp.x;
         const dz = carWmZ - lp.z;
         const along = dx * lp.dirX + dz * lp.dirZ;
         const lat = dx * -lp.dirZ + dz * lp.dirX;
-        const halfLat = lp.halfWidth + Math.abs(lp.helixOffset ?? 0) + 1.5;
-        if (Math.abs(along) < lp.entryDist && Math.abs(lat) < halfLat) {
-          const align = fwdX * lp.dirX + fwdZ * lp.dirZ;
-          if (Math.abs(align) >= 0.52) {
-            const sign: 1 | -1 = align >= 0 ? 1 : -1;
-            const entrySpeedMps = Math.max(5.5, (c.vx * lp.dirX * sign + c.vy * lp.dirZ * sign) * 0.1);
-            if (entrySpeedMps < 5.5) continue;
-            const hOff = lp.helixOffset ?? 0;
-            const entryLat = clamp(lat * sign + hOff, -lp.halfWidth * 0.65, lp.halfWidth * 0.65);
+        const hOff = lp.helixOffset ?? 0;
+        const entryAlong = Math.min(8.5, lp.entryDist);
+        const align = fwdX * lp.dirX + fwdZ * lp.dirZ;
+        if (Math.abs(align) >= 0.80 && Math.abs(along) < entryAlong) {
+          const sign: 1 | -1 = align >= 0 ? 1 : -1;
+          const entryCenterLat = -hOff * sign;
+          if (Math.abs(lat - entryCenterLat) < lp.halfWidth * 0.82) {
+            const entrySpeedMps = (c.vx * lp.dirX * sign + c.vy * lp.dirZ * sign) * 0.1;
+            if (entrySpeedMps < 10.5) continue;
+            const entryLat = clamp((lat - entryCenterLat) * sign, -lp.halfWidth * 0.65, lp.halfWidth * 0.65);
             this.activeLoop = {
               loop: lp,
               theta: 0.03,

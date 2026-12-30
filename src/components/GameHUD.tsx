@@ -268,6 +268,52 @@ export function GameHUD({
             )}
           </div>
 
+          {hud.cameraMode === 'FIRST_PERSON' && (
+            <div className="h-[42px] px-2.5 bg-slate-950/78 border border-slate-500/65 rounded flex items-center gap-2 text-white">
+              <div className="flex flex-col items-end leading-none">
+                <span className="font-mono-hud text-[7px] text-slate-300 tracking-widest">KM/H</span>
+                <span className="font-mono-hud text-sm sm:text-base font-extrabold italic leading-tight">
+                  {Math.round(hud.speedKmh)}
+                </span>
+              </div>
+              <div className="h-6 w-px bg-slate-600/70" />
+              <div className="flex items-center gap-1">
+                {settings.transmission === 'MANUAL' && (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      inputRef.current.shiftDownQueued = true;
+                    }}
+                    aria-label="Shift down"
+                    className="w-4 h-6 rounded bg-slate-800/90 border border-slate-500/60 text-[10px] font-bold leading-none text-slate-200 cursor-pointer"
+                  >
+                    -
+                  </button>
+                )}
+                <div className="flex flex-col items-center leading-none min-w-[20px]">
+                  <span className="font-mono-hud text-[6.5px] text-slate-300 tracking-wider">GEAR</span>
+                  <span className="font-display text-sm font-black text-amber-300 leading-tight">
+                    {hud.gear < 0 ? 'R' : hud.gear === 0 ? 'N' : hud.gear}
+                  </span>
+                </div>
+                {settings.transmission === 'MANUAL' && (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      inputRef.current.shiftUpQueued = true;
+                    }}
+                    aria-label="Shift up"
+                    className="w-4 h-6 rounded bg-slate-800/90 border border-slate-500/60 text-[10px] font-bold leading-none text-slate-200 cursor-pointer"
+                  >
+                    +
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={onCycleCamera}
@@ -426,24 +472,26 @@ export function GameHUD({
         </svg>
       </div>
 
-      {/* BOTTOM-CENTER: Circular Speedometer + Digital Gear + Circular RPM Tachometer */}
-      <div className="absolute bottom-3 sm:bottom-4 left-1/2 -translate-x-1/2">
-        <Gauges
-          speedKmh={hud.speedKmh}
-          rpm={hud.rpm}
-          gear={hud.gear}
-          damageStage={hud.damageStage}
-          transmission={settings.transmission}
-          onShiftUp={() => {
-            inputRef.current.shiftUpQueued = true;
-          }}
-          onShiftDown={() => {
-            inputRef.current.shiftDownQueued = true;
-          }}
-          scale={hudScale}
-          opacity={hudOpacity}
-        />
-      </div>
+      {/* BOTTOM-CENTER: Circular Speedometer + Digital Gear + Circular RPM Tachometer (hidden in FIRST_PERSON so 3D BNR32 wheel & cluster remain unobstructed!) */}
+      {hud.cameraMode !== 'FIRST_PERSON' && (
+        <div className="absolute bottom-3 sm:bottom-4 left-1/2 -translate-x-1/2">
+          <Gauges
+            speedKmh={hud.speedKmh}
+            rpm={hud.rpm}
+            gear={hud.gear}
+            damageStage={hud.damageStage}
+            transmission={settings.transmission}
+            onShiftUp={() => {
+              inputRef.current.shiftUpQueued = true;
+            }}
+            onShiftDown={() => {
+              inputRef.current.shiftDownQueued = true;
+            }}
+            scale={hudScale}
+            opacity={hudOpacity}
+          />
+        </div>
+      )}
 
       {/* BOTTOM-RIGHT: Two Realistic Pedals — Brake (Left) & Accelerator (Right), NO clutch! */}
       <div

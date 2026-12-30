@@ -155,6 +155,11 @@ export class GameRenderer3D {
   private wheelSpinAngle = 0;
   private disposed = false;
 
+  // Lightweight shared rear-view mirror render target for FIRST_PERSON cockpit reflections
+  private readonly mirrorRT: THREE.WebGLRenderTarget;
+  private readonly mirrorCam: THREE.PerspectiveCamera;
+  private mirrorFrameCounter = 0;
+
   constructor(
     container: HTMLElement,
     onLoadProgress?: (pct: number, label: string, done: boolean, error?: string | null) => void
@@ -200,6 +205,14 @@ export class GameRenderer3D {
     this.cockpit = buildCockpitRig();
     this.camera.add(this.cockpit.root);
     this.scene.add(this.camera);
+
+    this.mirrorRT = new THREE.WebGLRenderTarget(256, 128, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      generateMipmaps: false,
+      depthBuffer: true,
+    });
+    this.mirrorCam = new THREE.PerspectiveCamera(56, 2, 0.5, 1800);
 
     // Photorealistic Midnight Thunderstorm Lighting Rig (moody storm contrast with clear road readability)
     this.hemiLight = new THREE.HemisphereLight(0x7aa6d6, 0x162230, 0.92);
@@ -394,7 +407,7 @@ export class GameRenderer3D {
         const hlR = new THREE.SpotLight(0xfff4d6, 135, 138, Math.PI / 4.6, 0.52, 1.2);
         hlR.position.set(2.26, 0.66, 0.68);
         hlR.target.position.set(38, -0.4, 0.8);
-        this.carBodyGroup.add(hlL, hlL.target, hlR, hlR.target);
+        this.carRoot.add(hlL, hlL.target, hlR, hlR.target);
         this.storm.attachHeadlightCones(this.carBodyGroup);
 
         // 2. Real Race Driver GLB aligned cleanly on the R32 RHD seat!
@@ -964,6 +977,32 @@ export class GameRenderer3D {
     });
 
     this.updatePools(engine, s, t);
+
+    // Lightweight live mirror reflection pass (every other frame, FIRST_PERSON + hardware WebGL only)
+    if (engine.cameraMode === 'FIRST_PERSON' && this.cockpit.root.visible && !this.isSoftwareGl) {
+      if ((this.mirrorFrameCounter++ & 1) === 0) {
+        const cos = Math.cos(car.angle);
+        const sin = Math.sin(car.angle);
+        this.mirrorCam.position.set(cx - cos * 0.3, cy + 1.85, cz - sin * 0.3);
+        this.mirrorCam.lookAt(cx - cos * 80, cy + 1.55, cz - sin * 80);
+
+        const prevCockpitVis = this.cockpit.root.visible;
+        const prevBodyVis = this.carBodyGroup.visible;
+        this.cockpit.root.visible = false;
+        this.carBodyGroup.visible = false;
+
+        this.renderer.setRenderTarget(this.mirrorRT);
+        this.renderer.render(this.scene, this.mirrorCam);
+        this.renderer.setRenderTarget(null);
+
+        this.cockpit.root.visible = prevCockpitVis;
+        this.carBodyGroup.visible = prevBodyVis;
+      }
+      this.cockpit.setMirrorTexture(this.mirrorRT.texture);
+    } else {
+      this.cockpit.setMirrorTexture(null);
+    }
+
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -1132,10 +1171,10 @@ export class GameRenderer3D {
 
     if (mode === 'FIRST_PERSON') {
       // Realistic R32 driver's eye level inside the cockpit
-      const eyeYBase = Math.max(cy + 1.24, 1.05);
+      const eyeYBase = Math.max(cy + 1.22, 1.05);
       _vA.set(cx + cos * 0.34, eyeYBase, cz + sin * 0.34);
       _vB.set(cx + cos * 42, eyeYBase - 0.1 + car.bodyPitch * 14, cz + sin * 42);
-      targetFov = 66 + speedFrac * 8 + Math.min(5, car.z / 50);
+      targetFov = 68 + speedFrac * 7 + Math.min(4, car.z / 50);
 
       // Update cockpit telemetry every frame while active or entering cockpit
       this.cockpit.update({
@@ -1160,7 +1199,7 @@ export class GameRenderer3D {
       this.cockpit.root.visible = showCabin;
       this.carBodyGroup.visible = !showCabin;
       if (showCabin) {
-        this.cockpit.root.rotation.z = THREE.MathUtils.clamp(-car.bodyRoll * 0.16, -0.09, 0.09);
+        this.cockpit.root.rotation.z = THREE.MathUtils.clamp(-car.bodyRoll * 0.14, -0.07, 0.07);
       }
 
       if (this.transitionT < 1) {
@@ -1314,12 +1353,25 @@ export class GameRenderer3D {
 
     const ptStart = Math.max(0, engine.particles.length - MAX_PARTICLES);
     const ptCount = engine.particles.length - ptStart;
+    const isCockpit = engine.cameraMode === 'FIRST_PERSON';
+    const camX = this.camera.position.x;
+    const camY = this.camera.position.y;
+    const camZ = this.camera.position.z;
     this.particleInst.count = ptCount;
     for (let i = 0; i < ptCount; i++) {
       const pt = engine.particles[ptStart + i];
-      _dummy.position.set(pt.x * s, Math.max(0.15, pt.z * s), pt.y * s);
-      _dummy.rotation.set(pt.life * 2, pt.life * 3, 0);
-      _dummy.scale.setScalar(Math.max(0.25, pt.size * s * 0.65));
+      const px = pt.x * s;
+      const py = Math.max(0.15, pt.z * s);
+      const pz = pt.y * s;
+      // Keep low-HP engine smoke / spray particles from clipping directly across the cockpit windshield
+      if (isCockpit && Math.hypot(px - camX, py - camY, pz - camZ) < 3.6) {
+        _dummy.position.set(px, py, pz);
+        _dummy.scale.setScalar(0);
+      } else {
+        _dummy.position.set(px, py, pz);
+        _dummy.rotation.set(pt.life * 2, pt.life * 3, 0);
+        _dummy.scale.setScalar(Math.max(0.25, pt.size * s * 0.65));
+      }
       _dummy.updateMatrix();
       this.particleInst.setMatrixAt(i, _dummy.matrix);
       _color.set(pt.color);
@@ -1347,6 +1399,7 @@ export class GameRenderer3D {
   public dispose(): void {
     this.disposed = true;
     if (this.gzMixer) this.gzMixer.stopAllAction();
+    this.mirrorRT.dispose();
     this.cockpit.dispose();
     this.storm.dispose();
     this.mats.dispose();

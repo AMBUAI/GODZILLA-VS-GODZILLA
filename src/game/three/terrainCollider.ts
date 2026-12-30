@@ -48,6 +48,7 @@ export class AirportTerrainCollider implements TerrainCollider {
       root.traverse((obj) => {
         if (!(obj as THREE.Mesh).isMesh) return;
         const mesh = obj as THREE.Mesh;
+        if (mesh.userData?.ignoreCollider) return;
         // Skip transparent decorative overlays & foundation fill pads
         const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
         if (mat && (mat as THREE.MeshStandardMaterial).transparent && ((mat as THREE.MeshStandardMaterial).opacity ?? 1) < 0.5) {

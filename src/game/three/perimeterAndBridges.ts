@@ -120,24 +120,25 @@ function buildTerritoryGateArch(
   const g = new THREE.Group();
   const half = spanWidth / 2;
 
-  // Heavy concrete & steel side pylons with glowing entry strip
-  const pylonGeo = new THREE.BoxGeometry(2.2, clearHeight + 3.2, 2.6);
-  const baseGeo = new THREE.BoxGeometry(3.2, 2.2, 3.8);
-  const stripGeo = new THREE.BoxGeometry(0.45, clearHeight - 1.2, 2.8);
+  // Heavy concrete & steel side pylons grounded 1.5m below terrain with sleek low plinths
+  const pylonH = clearHeight + 4.7;
+  const pylonGeo = new THREE.BoxGeometry(1.9, pylonH, 2.2);
+  const baseGeo = new THREE.BoxGeometry(2.4, 1.2, 2.8);
+  const stripGeo = new THREE.BoxGeometry(0.4, clearHeight - 1.2, 2.4);
   for (const side of [-1, 1]) {
     const px = side * half;
     const pylon = new THREE.Mesh(pylonGeo, mats.towerConcrete);
-    pylon.position.set(px, (clearHeight + 3.2) / 2, 0);
+    pylon.position.set(px, pylonH / 2 - 1.5, 0);
     pylon.castShadow = true;
     pylon.receiveShadow = true;
     g.add(pylon);
 
     const base = new THREE.Mesh(baseGeo, mats.hazardBarrier);
-    base.position.set(px, 1.1, 0);
+    base.position.set(px, 0.3, 0);
     g.add(base);
 
     const strip = new THREE.Mesh(stripGeo, glowMat);
-    strip.position.set(px - side * 1.15, (clearHeight + 0.6) / 2, 0);
+    strip.position.set(px - side * 1.0, (clearHeight + 0.6) / 2, 0);
     g.add(strip);
   }
 
@@ -254,8 +255,8 @@ function buildSteelArchBridge(
   addDeckSlab(-halfFlat, deckY, halfFlat, deckY, true);
   addDeckSlab(halfFlat, deckY, halfTotal + 4.5, y2, true);
 
-  // Solid underside abutment wedges plugging both shoreline ends down into seabed
-  const abutmentH = Math.max(8, deckY - WATER_SURFACE_Y_M + 8);
+  // Solid underside abutment wedges plugging both shoreline ends firmly into seabed (-20m)
+  const abutmentH = Math.max(18, deckY - (-20.0));
   const abGeo = new THREE.BoxGeometry(6.5, abutmentH, width + 1.2);
   for (const side of [-1, 1]) {
     const ab = new THREE.Mesh(abGeo, mats.tunnelConcrete);
@@ -497,6 +498,9 @@ export function buildPerimeterAndBridges(
     wallInst.computeBoundingSphere();
     fenceInst.computeBoundingSphere();
     topRailInst.computeBoundingSphere();
+    wallInst.frustumCulled = false;
+    fenceInst.frustumCulled = false;
+    topRailInst.frustumCulled = false;
     visualGroup.add(wallInst, fenceInst, topRailInst);
   }
 
@@ -536,6 +540,8 @@ export function buildPerimeterAndBridges(
     armInst.instanceMatrix.needsUpdate = true;
     postInst.computeBoundingSphere();
     armInst.computeBoundingSphere();
+    postInst.frustumCulled = false;
+    armInst.frustumCulled = false;
     visualGroup.add(postInst, armInst);
   }
 
@@ -553,6 +559,7 @@ export function buildPerimeterAndBridges(
     });
     stripeInst.instanceMatrix.needsUpdate = true;
     stripeInst.computeBoundingSphere();
+    stripeInst.frustumCulled = false;
     visualGroup.add(stripeInst);
   }
 
@@ -569,7 +576,7 @@ export function buildPerimeterAndBridges(
       hex: '#38bdf8', mat: mats.gateCyanGlow,
     },
     {
-      x: 1300, z: 610, rotY: -Math.PI / 2, span: 36, h: 11,
+      x: 1298, z: 610, rotY: -Math.PI / 2, span: 21.6, h: 11,
       label: 'BEAVER AIRFIELD', sub: 'EAST VALLEYS & BRIDGES ▶',
       hex: '#f59e0b', mat: mats.gateAmberGlow,
     },
@@ -584,12 +591,12 @@ export function buildPerimeterAndBridges(
       hex: '#22c55e', mat: mats.gateGreenGlow,
     },
     {
-      x: 1300, z: 340, rotY: -Math.PI / 2, span: 30, h: 10.5,
+      x: 1298, z: 400, rotY: -Math.PI / 2, span: 19.6, h: 10.5,
       label: 'BEAVER NORTH BRIDGE', sub: 'OVERWATER CROSSING ▶',
       hex: '#f59e0b', mat: mats.gateAmberGlow,
     },
     {
-      x: 1300, z: 895, rotY: -Math.PI / 2, span: 32, h: 10.5,
+      x: 1298, z: 895, rotY: -Math.PI / 2, span: 19.6, h: 10.5,
       label: 'BEAVER SOUTH ENTRY', sub: 'OPEN ROUTE ▶',
       hex: '#f59e0b', mat: mats.gateAmberGlow,
     },
@@ -601,10 +608,10 @@ export function buildPerimeterAndBridges(
   ];
 
   // Verified landmark bridges linking Connector Boulevard cleanly onto flat dry Beaver County terrain
-  // (extended North Bridge from 1425 -> 1510 after raycast check showed ocean water until X≈1495 at Z=340!)
+  // (North Bridge at z=400 -> X=1492 lands on 100% flat wall-free tarmac with 60m+ clear exit!)
   const landmarkBridges: Array<[number, number, number, number, number]> = [
     // 1. Inter-Airport North Scenic Overwater Arch Bridge (Connector -> Beaver north dry apron)
-    [1298, 340, 1510, 340, 16],
+    [1298, 400, 1492, 400, 16],
     // 2. Inter-Airport Mid Grand Steel-Arch Bridge (Connector -> Beaver main entry)
     [1298, 610, 1438, 610, 18],
     // 3. Inter-Airport South Bay Arch Bridge (Connector -> Beaver south tarmac)
@@ -617,8 +624,8 @@ export function buildPerimeterAndBridges(
     { x: 1246, z1: 300, z2: 530 },
     { x: 1246, z1: 690, z2: 895 },
     // East flank of Connector Boulevard (seals north open ocean drop-off; wide open at all 3 bridges!)
-    { x: 1298, z1: 150, z2: 318 },
-    { x: 1298, z1: 362, z2: 530 },
+    { x: 1298, z1: 150, z2: 378 },
+    { x: 1298, z1: 422, z2: 530 },
     { x: 1298, z1: 700, z2: 820 },
     { x: 1298, z1: 970, z2: 1095 },
   ];
@@ -678,6 +685,7 @@ export function buildPerimeterAndBridges(
     });
     curbInst.instanceMatrix.needsUpdate = true;
     curbInst.computeBoundingSphere();
+    curbInst.frustumCulled = false;
     visualGroup.add(curbInst);
     // Solid box colliders matching each carved curb run (AirportTerrainCollider bakes regular Mesh, not InstancedMesh)
     for (const run of curbRuns) {
@@ -817,13 +825,26 @@ export function buildPerimeterAndBridges(
         (pb) => Math.hypot((pb.x1 + pb.x2) / 2 - cand.midX, (pb.z1 + pb.z2) / 2 - cand.midZ) < 105
       );
       if (tooClose) continue;
-      // Confirm both landing pads are truly flat & free of vertical building walls
+      // Confirm center is genuinely open water and BOTH landing pads + 28m exit corridors are flat & wall-free
+      const midG = sampleDryGroundY(cand.midX, cand.midZ);
+      if (!midG.isWater) continue;
       const g1 = sampleDryGroundY(cand.x1, cand.z1);
       const g2 = sampleDryGroundY(cand.x2, cand.z2);
       if (g1.isWater || g2.isWater || g1.ny < 0.85 || g2.ny < 0.85) continue;
-      const w1 = baseCollider.resolveWallCircle(cand.x1, cand.z1, g1.y + 0.8, 4.0);
-      const w2 = baseCollider.resolveWallCircle(cand.x2, cand.z2, g2.y + 0.8, 4.0);
-      if (w1.hit || w2.hit) continue;
+      let pathBlocked = false;
+      for (const tx of [cand.x1 - 28, cand.x1 - 14, cand.x1, cand.x2, cand.x2 + 14, cand.x2 + 28]) {
+        const tg = sampleDryGroundY(tx, cand.z1);
+        if (tg.isWater || tg.ny < 0.82 || tg.y < -0.5 || tg.y > 4.5) {
+          pathBlocked = true;
+          break;
+        }
+        const tw = baseCollider.resolveWallCircle(tx, cand.z1, tg.y + 1.0, 5.5);
+        if (tw.hit) {
+          pathBlocked = true;
+          break;
+        }
+      }
+      if (pathBlocked) continue;
       addBridge(cand.x1, cand.z1, cand.x2, cand.z2, 16.0);
     }
   }

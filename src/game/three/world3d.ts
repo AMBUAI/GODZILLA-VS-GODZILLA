@@ -253,6 +253,7 @@ function buildMountainBorder(
 
   const ringMesh = new THREE.Mesh(ringGeo, mats.mountainRock);
   ringMesh.receiveShadow = true;
+  ringMesh.frustumCulled = false;
   group.add(ringMesh);
 
   // Additional craggy faceted basalt cliff buttresses directly plugging Beaver County's north canyon mouth
@@ -316,6 +317,7 @@ function buildMountainBorder(
   });
   buttressInst.instanceMatrix.needsUpdate = true;
   buttressInst.computeBoundingSphere();
+  buttressInst.frustumCulled = false;
   group.add(buttressInst);
 
   // Varied hero_mountain.glb range ringing ALL sides of the dual-airport perimeter + outer horizon massif
@@ -377,7 +379,7 @@ function buildMountainBorder(
 
       specs.push({
         x: st.x + nx * outDist,
-        y: -18 - rA * 6,
+        y: -22 - rA * 6,
         z: st.z + nz * outDist,
         rx,
         sy,
@@ -453,6 +455,7 @@ function buildMountainBorder(
     heroInst.instanceMatrix.needsUpdate = true;
     if (heroInst.instanceColor) heroInst.instanceColor.needsUpdate = true;
     heroInst.computeBoundingSphere();
+    heroInst.frustumCulled = false;
     group.add(heroInst);
   } else {
     // Fallback procedural distant peaks shown only before GLBs finish loading
@@ -473,6 +476,7 @@ function buildMountainBorder(
     }
     peakInst.instanceMatrix.needsUpdate = true;
     peakInst.computeBoundingSphere();
+    peakInst.frustumCulled = false;
     group.add(peakInst);
   }
 
@@ -920,11 +924,21 @@ export function buildWorld3D(
   const monorailPillarCoords: number[] = [];
   const monorailPillarGroup = new THREE.Group();
   monorailPillarGroup.name = 'monorail_pillars_group';
-  const pillarGeo = new THREE.CylinderGeometry(1.25, 1.5, railY - 0.8, 8);
+  // Extend every monorail pillar & end-pier solidly down to y=-20m (below seabed -17.5m)
+  // so zero pillars ever float above ocean/river banks!
+  const pillarTopY = railY - 0.8;
+  const pillarBotY = -20.0;
+  const pillarH = pillarTopY - pillarBotY;
+  const pillarGeo = new THREE.CylinderGeometry(1.25, 1.55, pillarH, 8);
+  const pillarXs: number[] = [railCenterX - 455];
   for (let px = 840; px <= 1700; px += 86) {
     if (px > 1230 && px < 1315) continue; // Keep central Connector Highway 100% clear!
+    pillarXs.push(px);
+  }
+  pillarXs.push(railCenterX + 455);
+  for (const px of pillarXs) {
     const p = new THREE.Mesh(pillarGeo, mats.towerConcrete);
-    p.position.set(px, (railY - 0.8) / 2, railZ);
+    p.position.set(px, pillarBotY + pillarH / 2, railZ);
     p.castShadow = true;
     monorailPillarGroup.add(p);
     monorailPillarCoords.push(px);
@@ -996,7 +1010,7 @@ export function buildWorld3D(
       // Keep hero ATC Tower pad clear (1216, 400)
       if (Math.hypot(x - 1216, z - 400) < 26 + margin * 0.4) return false;
       // Keep ALL 3 Steel-Arch Bridge mouths & spans clear!
-      if (x > 1278 && x < 1538 && Math.abs(z - 340) < 22 + margin * 0.3) return false;
+      if (x > 1278 && x < 1520 && Math.abs(z - 400) < 22 + margin * 0.3) return false;
       if (x > 1278 && x < 1468 && Math.abs(z - 610) < 24 + margin * 0.3) return false;
       if (x > 1278 && x < 1468 && Math.abs(z - 895) < 22 + margin * 0.3) return false;
       // Keep monorail pillars clear!
@@ -1715,6 +1729,7 @@ export function buildWorld3D(
   }
   dashInst.instanceMatrix.needsUpdate = true;
   dashInst.computeBoundingSphere();
+  dashInst.frustumCulled = false;
   root.add(dashInst);
 
   // === InstancedMesh Airport Runway & Taxiway Flush Stud Lights (only 4 draw calls!) ===
@@ -1748,6 +1763,7 @@ export function buildWorld3D(
     });
     inst.instanceMatrix.needsUpdate = true;
     inst.computeBoundingSphere();
+    inst.frustumCulled = false;
     root.add(inst);
   });
 
@@ -1777,6 +1793,7 @@ export function buildWorld3D(
     haloInst.instanceMatrix.needsUpdate = true;
     if (haloInst.instanceColor) haloInst.instanceColor.needsUpdate = true;
     haloInst.computeBoundingSphere();
+    haloInst.frustumCulled = false;
     root.add(haloInst);
   }
 
@@ -1811,7 +1828,7 @@ export function buildWorld3D(
   // === High-Mast Airport Floodlight Towers along Connector Highway & Ramp Plazas ===
   const mastCoords: Array<[number, number]> = [
     [1246, 178], [1298, 220],
-    [1246, 400], [1298, 400],
+    [1246, 400], [1298, 356],
     [1246, 580], [1298, 580],
     [1246, 760], [1298, 760],
     [1246, 940], [1298, 940],
@@ -1820,7 +1837,7 @@ export function buildWorld3D(
     [972, 148], [1120, 148], [1120, 276],
   ];
   const poleInst = new THREE.InstancedMesh(
-    new THREE.CylinderGeometry(0.28, 0.44, 19, 6),
+    new THREE.CylinderGeometry(0.28, 0.44, 23, 6),
     mats.steelDark,
     mastCoords.length
   );
@@ -1836,7 +1853,8 @@ export function buildWorld3D(
   );
   mastCoords.forEach(([mx, mz], i) => {
     const faceX = mx < 1272 ? 1 : -1;
-    dummy.position.set(mx, 9.5, mz);
+    // Sink pole base to y=-4m so zero floodlight masts ever float above terrain dips
+    dummy.position.set(mx, 7.5, mz);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
@@ -1856,6 +1874,9 @@ export function buildWorld3D(
   poleInst.computeBoundingSphere();
   armInst.computeBoundingSphere();
   headInst.computeBoundingSphere();
+  poleInst.frustumCulled = false;
+  armInst.frustumCulled = false;
+  headInst.frustumCulled = false;
   root.add(poleInst, armInst, headInst);
 
   // Volumetric storm-mist floodlight cones hanging beneath all 18 high-mast tower heads
@@ -1894,6 +1915,7 @@ export function buildWorld3D(
   });
   floodConeInst.instanceMatrix.needsUpdate = true;
   floodConeInst.computeBoundingSphere();
+  floodConeInst.frustumCulled = false;
   root.add(floodConeInst);
 
   // Roadside drainage grates along connector highway edges & plaza curb lines

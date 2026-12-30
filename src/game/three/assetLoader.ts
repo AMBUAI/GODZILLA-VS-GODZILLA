@@ -1082,6 +1082,17 @@ export function instantiateBeaverAirport(
     if (!(child as THREE.Mesh).isMesh) return;
     const mesh = child as THREE.Mesh;
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const isFakePerimeterWall = mats.some((orig) => {
+      const n = (orig as THREE.MeshStandardMaterial | undefined)?.name || '';
+      return /^xray2b_85$/i.test(n);
+    });
+    if (isFakePerimeterWall) {
+      // xray2b_85 is a 30–42m tall bright tan cobblestone backdrop wall floating above grass
+      // (0 flat ground tris, cuts straight across North Bridge at X=1483..1523 and clips perimeter fences).
+      mesh.visible = false;
+      mesh.userData.ignoreCollider = true;
+      return;
+    }
     const cloned = mats.map((orig) => {
       if (!orig) return orig;
       const m = (orig as THREE.MeshStandardMaterial).clone();
