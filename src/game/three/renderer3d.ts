@@ -436,6 +436,7 @@ export class GameRenderer3D {
           circleRampTemplate: bundle.circleRampTemplate,
           roundShapeRampTemplate: bundle.roundShapeRampTemplate,
           tonyHawksLoopTemplate: bundle.tonyHawksLoopTemplate,
+          fuelTruckTemplate: bundle.fuelTruckTemplate,
         };
         this.prevWorldRef = null;
 

@@ -21,6 +21,7 @@ import {
   instantiateBeaverAirport,
   instantiateBeaverAsset,
   instantiateCessna,
+  instantiateFuelTruck,
   instantiateInternationalAirport,
   instantiateRampPrototype,
   type NormalizedRampPrototype,
@@ -41,6 +42,7 @@ export interface WorldExtraAssets {
   circleRampTemplate?: THREE.Group;
   roundShapeRampTemplate?: THREE.Group;
   tonyHawksLoopTemplate?: THREE.Group;
+  fuelTruckTemplate?: THREE.Group;
 }
 
 export interface World3DRig {
@@ -1516,7 +1518,10 @@ export function buildWorld3D(
   const rotatingPropRadars: THREE.Object3D[] = [];
   for (const p of world.props) {
     let m: THREE.Group | null = null;
-    if (beaverCatalog) {
+    if (p.kind === 'FUEL_TRUCK' && extraAssets?.fuelTruckTemplate) {
+      m = instantiateFuelTruck(extraAssets.fuelTruckTemplate);
+    }
+    if (!m && beaverCatalog) {
       const idx = parseInt(p.id.replace(/\D+/g, ''), 10) || 0;
       switch (p.kind) {
         case 'STAIRS':

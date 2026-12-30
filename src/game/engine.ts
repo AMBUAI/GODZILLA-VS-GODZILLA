@@ -1719,7 +1719,7 @@ export class GodzillaGameEngine {
           case 'BUS':
             return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 0, 0, 46, 13);
           case 'FUEL_TRUCK':
-            return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 2, 0, 33, 11);
+            return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 0, 0, 37, 11);
           case 'CONTAINER':
             return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 0, 0, 31, 13);
           case 'TOWER_VAN':

@@ -93,6 +93,7 @@ export interface GameAssetBundle {
   circleRampTemplate: THREE.Group;
   roundShapeRampTemplate: THREE.Group;
   tonyHawksLoopTemplate: THREE.Group;
+  fuelTruckTemplate: THREE.Group;
 }
 
 const MODEL_PATHS = {
@@ -112,6 +113,7 @@ const MODEL_PATHS = {
   circleRamp: '/models/circle_ramp.glb',
   roundShapeRamp: '/models/round_shape_ramp_racing_ramp.glb',
   tonyHawksLoop: '/models/tony_hawks_loop_ramp_low_poly_game_asset.glb',
+  fuelTruck: '/models/airport_fuel_truck.glb',
 } as const;
 
 let cachedBundlePromise: Promise<GameAssetBundle> | null = null;
@@ -163,15 +165,16 @@ export function loadGameAssets(
     circleRamp: 0,
     roundShapeRamp: 0,
     tonyHawksLoop: 0,
+    fuelTruck: 0,
   };
   const weights: Record<string, number> = {
     r32: 0.08,
-    minigun: 0.07,
-    godzilla: 0.16,
+    minigun: 0.06,
+    godzilla: 0.15,
     driver: 0.06,
     landmine: 0.02,
     roofGun: 0.02,
-    intlAirport: 0.24,
+    intlAirport: 0.23,
     beaverAirport: 0.07,
     beaverAssets: 0.04,
     cessna: 0.03,
@@ -180,7 +183,8 @@ export function loadGameAssets(
     carRacingRamp: 0.04,
     circleRamp: 0.02,
     roundShapeRamp: 0.03,
-    tonyHawksLoop: 0.05,
+    tonyHawksLoop: 0.04,
+    fuelTruck: 0.04,
   };
 
   const emit = (label: string) => {
@@ -220,11 +224,13 @@ export function loadGameAssets(
     loadOne('circleRamp', 'LOADING CIRCLE LOOP RAMPS'),
     loadOne('roundShapeRamp', 'LOADING ROUND LOOP RAMPS'),
     loadOne('tonyHawksLoop', 'LOADING MEGA LOOP RAMPS'),
+    loadOne('fuelTruck', 'LOADING FUEL TRUCKS'),
   ])
     .then(([
       r32, minigun, godzilla, driver, landmine, roofGun,
       intlAirport, beaverAirport, beaverAssets, cessna, heroMountain,
       asphalt8Ramps, carRacingRamp, circleRamp, roundShapeRamp, tonyHawksLoop,
+      fuelTruck,
     ]) => {
       onProgress?.(100, 'READY');
       return {
@@ -245,6 +251,7 @@ export function loadGameAssets(
         circleRampTemplate: circleRamp.scene,
         roundShapeRampTemplate: roundShapeRamp.scene,
         tonyHawksLoopTemplate: tonyHawksLoop.scene,
+        fuelTruckTemplate: fuelTruck.scene,
       };
     })
     .catch((err) => {
@@ -1158,6 +1165,56 @@ export function instantiateCessna(template: THREE.Group): THREE.Group {
 
   const wingSpan = Math.max(size.z, size.x);
   const scale = 11.8 / Math.max(0.01, wingSpan);
+  clone.scale.multiplyScalar(scale);
+  clone.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+  return pivot;
+}
+
+/**
+ * Instantiates the compressed Scaniverse airport_fuel_truck.glb normalized to 7.4m length,
+ * front cab facing +X, bottom tires sitting flush at y = 0, lit with PBR storm shading.
+ */
+export function instantiateFuelTruck(template: THREE.Group): THREE.Group {
+  const clone = template.clone(true);
+  clone.traverse((child) => {
+    if (!(child as THREE.Mesh).isMesh) return;
+    const mesh = child as THREE.Mesh;
+    if (!mesh.geometry.attributes.normal) {
+      mesh.geometry.computeVertexNormals();
+    }
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const cloned = mats.map((orig) => {
+      if (!orig) return orig;
+      const src = orig as THREE.MeshStandardMaterial;
+      const mat = new THREE.MeshStandardMaterial({
+        name: src.name || 'fuel_truck_mat',
+        color: src.color ? src.color.clone() : new THREE.Color(0xffffff),
+        map: src.map || null,
+        roughness: 0.62,
+        metalness: 0.18,
+        envMapIntensity: 0.85,
+        side: THREE.DoubleSide,
+      });
+      return mat;
+    });
+    mesh.material = Array.isArray(mesh.material) ? cloned : cloned[0];
+  });
+
+  const pivot = new THREE.Group();
+  clone.rotation.y = Math.PI; // raw cab faces -X -> align front cab to +X
+  pivot.add(clone);
+  pivot.updateMatrixWorld(true);
+
+  const box = new THREE.Box3().setFromObject(pivot);
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+
+  const targetLen = 7.4;
+  const scale = targetLen / Math.max(0.01, size.x);
   clone.scale.multiplyScalar(scale);
   clone.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
   return pivot;
