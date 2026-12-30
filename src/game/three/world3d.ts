@@ -1713,6 +1713,35 @@ export function buildWorld3D(
     root.add(inst);
   });
 
+  // Soft wet additive glow halos around runway/taxiway lights so they bloom through storm mist
+  if (world.lights.length > 0) {
+    const haloGeo = new THREE.PlaneGeometry(3.2, 3.2);
+    haloGeo.rotateX(-Math.PI / 2);
+    const haloMat = new THREE.MeshBasicMaterial({
+      map: mats.glowSpriteTex,
+      transparent: true,
+      opacity: 0.58,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      color: 0xffffff,
+    });
+    const haloInst = new THREE.InstancedMesh(haloGeo, haloMat, world.lights.length);
+    const haloColor = new THREE.Color();
+    world.lights.forEach((pt, idx) => {
+      dummy.position.set(pt.x * s, 0.145, pt.y * s);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      haloInst.setMatrixAt(idx, dummy.matrix);
+      haloColor.setHex(colorHex[pt.color]);
+      haloInst.setColorAt(idx, haloColor);
+    });
+    haloInst.instanceMatrix.needsUpdate = true;
+    if (haloInst.instanceColor) haloInst.instanceColor.needsUpdate = true;
+    haloInst.computeBoundingSphere();
+    root.add(haloInst);
+  }
+
   // === Continuous Contoured Mountain Border & Endpoint-Sealing Tunnel Portals ===
   const borderBuilt = buildMountainBorder(mats, extraAssets?.heroMountainTemplate);
   const mountainBorderGroup = borderBuilt.group;
@@ -1790,6 +1819,63 @@ export function buildWorld3D(
   armInst.computeBoundingSphere();
   headInst.computeBoundingSphere();
   root.add(poleInst, armInst, headInst);
+
+  // Volumetric storm-mist floodlight cones hanging beneath all 18 high-mast tower heads
+  const floodConeGeo = new THREE.ConeGeometry(16, 20, 14, 1, true);
+  const floodConeMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      precision mediump float;
+      varying vec2 vUv;
+      void main() {
+        // vUv.y = 1 at apex (lamp), 0 at base (ground)
+        float vert = pow(max(0.0, vUv.y), 1.55) * (1.0 - smoothstep(0.92, 1.0, vUv.y));
+        float alpha = vert * 0.115;
+        gl_FragColor = vec4(vec3(0.84, 0.91, 1.0), alpha);
+      }
+    `,
+  });
+  const floodConeInst = new THREE.InstancedMesh(floodConeGeo, floodConeMat, mastCoords.length);
+  mastCoords.forEach(([mx, mz], i) => {
+    const faceX = mx < 1272 ? 1 : -1;
+    dummy.position.set(mx + faceX * 4.4, 9.2, mz);
+    dummy.rotation.set(0, 0, faceX * -0.18);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    floodConeInst.setMatrixAt(i, dummy.matrix);
+  });
+  floodConeInst.instanceMatrix.needsUpdate = true;
+  floodConeInst.computeBoundingSphere();
+  root.add(floodConeInst);
+
+  // Roadside drainage grates along connector highway edges & plaza curb lines
+  const grateCoords: Array<[number, number]> = [];
+  for (let z = 160; z <= 1090; z += 44) {
+    grateCoords.push([1253.2, z], [1290.8, z]);
+  }
+  const grateGeo = new THREE.PlaneGeometry(1.15, 2.2);
+  grateGeo.rotateX(-Math.PI / 2);
+  const grateInst = new THREE.InstancedMesh(grateGeo, mats.drainGrate, grateCoords.length);
+  grateCoords.forEach(([gx, gz], i) => {
+    dummy.position.set(gx, 0.115, gz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    grateInst.setMatrixAt(i, dummy.matrix);
+  });
+  grateInst.instanceMatrix.needsUpdate = true;
+  grateInst.computeBoundingSphere();
+  root.add(grateInst);
 
   const update = (w: AirportWorld, timeSec: number) => {
     // Gentle storm wave UV scroll on water surface (zero GC!)

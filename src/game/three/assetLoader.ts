@@ -31,6 +31,7 @@ export interface LoadedLandmineAsset {
 export interface LoadedRoofGunAsset {
   scene: THREE.Group;
   barrelOffsetX: number;
+  barrelOffsetZ: number;
   muzzleY: number;
 }
 
@@ -104,7 +105,7 @@ const MODEL_PATHS = {
   godzilla: '/models/godzilla.glb',
   driver: '/models/race_driver.glb',
   landmine: '/models/landmine.glb',
-  roofGun: '/models/car_combat_machine_gun.glb',
+  roofGun: '/models/flak_cannon_with_adats_missiles.glb',
   intlAirport: '/models/airport_international.glb',
   beaverAirport: '/models/beaver_county_airport.glb',
   beaverAssets: '/models/beaver_assets.glb',
@@ -221,7 +222,7 @@ export function loadGameAssets(
     loadOne('godzilla', 'LOADING GODZILLA'),
     loadOne('driver', 'LOADING DRIVER'),
     loadOne('landmine', 'LOADING LANDMINES'),
-    loadOne('roofGun', 'LOADING ROOF GUN'),
+    loadOne('roofGun', 'LOADING FLAK ADATS TURRET'),
     loadOne('intlAirport', 'LOADING INTL AIRPORT'),
     loadOne('beaverAirport', 'LOADING BEAVER AIRFIELD'),
     loadOne('beaverAssets', 'LOADING AIRPORT FLEET & PROPS'),
@@ -620,45 +621,88 @@ export function instantiateLandmine(template: THREE.Group): LoadedLandmineAsset 
 }
 
 /**
- * Instantiates the user's actual Car Combat Machine Gun GLB upright,
- * centered at origin, bottom flush at y = 0, muzzle pointing +X!
+ * Instantiates the compressed Flak Cannon with ADATS Missiles GLB upright,
+ * pedestal ring centered at (0, 0, 0) for true yaw tracking, bottom flush at y = 0,
+ * twin cannon barrels pointing +X, full 1024x1024 PBR maps intact.
  */
-export function instantiateRoofMachineGun(template: THREE.Group): LoadedRoofGunAsset {
+export function instantiateFlakAdatsTurret(template: THREE.Group): LoadedRoofGunAsset {
   const clone = template.clone(true);
   clone.traverse((child) => {
     if (!(child as THREE.Mesh).isMesh) return;
     const m = child as THREE.Mesh;
     m.castShadow = true;
-    m.receiveShadow = false;
+    m.receiveShadow = true;
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    const cloned = mats.map((orig) => {
+      if (!orig) return orig;
+      const mat = (orig as THREE.MeshStandardMaterial).clone();
+      mat.side = THREE.DoubleSide;
+      mat.envMapIntensity = 1.05;
+      if (mat.normalMap) {
+        mat.normalScale.set(1.0, 1.0);
+      }
+      if (mat.aoMap && m.geometry.attributes.uv) {
+        mat.aoMapIntensity = 0.85;
+      }
+      return mat;
+    });
+    m.material = Array.isArray(m.material) ? cloned : cloned[0];
   });
 
+  // Raw model is Z-up with twin flak barrels pointing -Y:
+  //   orientGroup: +Z up -> +Y up (barrels become +Z)
+  //   turnGroup:   +Z -> +X forward (width stays along Z, handedness preserved)
+  const orientGroup = new THREE.Group();
+  orientGroup.rotation.x = -Math.PI / 2;
+  orientGroup.add(clone);
+
+  const turnGroup = new THREE.Group();
+  turnGroup.rotation.y = Math.PI / 2;
+  turnGroup.add(orientGroup);
+
   const pivot = new THREE.Group();
-  // Stand upright (+Z gun top -> +Y up), keeping +X muzzle facing forward
-  clone.rotation.x = -Math.PI / 2;
-  pivot.add(clone);
+  pivot.name = 'flak_adats_turret';
+  pivot.add(turnGroup);
   pivot.updateMatrixWorld(true);
 
-  const box = new THREE.Box3().setFromObject(pivot);
-  const size = new THREE.Vector3();
-  const center = new THREE.Vector3();
-  box.getSize(size);
-  box.getCenter(center);
+  const rawBox = new THREE.Box3().setFromObject(pivot);
+  const rawSize = new THREE.Vector3();
+  rawBox.getSize(rawSize);
 
-  // Scale cleanly to ~1.45m long roof-mounted combat machine gun
-  const targetLen = 1.45;
-  const scale = targetLen / Math.max(0.01, size.x);
-  clone.scale.multiplyScalar(scale);
-  clone.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+  // Measure the pedestal ring center so yaw rotation spins cleanly on the roof mount
+  const pedestalNode = clone.getObjectByName('turret_pedestal');
+  let pedCenterX = 0;
+  let pedCenterZ = 0;
+  let pedMinY = rawBox.min.y;
+  if (pedestalNode) {
+    const pBox = new THREE.Box3().setFromObject(pedestalNode);
+    const pCenter = new THREE.Vector3();
+    pBox.getCenter(pCenter);
+    pedCenterX = pCenter.x;
+    pedCenterZ = pCenter.z;
+    pedMinY = pBox.min.y;
+  }
+
+  // Scale cleanly to 1.48m overall turret width (hugs the ~1.85m R32 GT-R roof!)
+  const targetWidth = 1.48;
+  const scale = targetWidth / Math.max(0.01, rawSize.z);
+  turnGroup.scale.multiplyScalar(scale);
+  turnGroup.position.set(
+    -pedCenterX * scale,
+    -pedMinY * scale,
+    -pedCenterZ * scale
+  );
   pivot.updateMatrixWorld(true);
 
   const finalBox = new THREE.Box3().setFromObject(pivot);
-  const finalSize = new THREE.Vector3();
-  finalBox.getSize(finalSize);
 
+  // Exact twin cannon muzzle positions in scaled turret space
+  // (raw barrels sit at x = ±3.8, y = -11.94, z ≈ 4.1 above pedestal bottom z = 1.30)
   return {
     scene: pivot,
     barrelOffsetX: finalBox.max.x,
-    muzzleY: finalSize.y * 0.72,
+    barrelOffsetZ: 3.8 * scale,
+    muzzleY: Math.max(0.2, (4.1 - 1.3) * scale),
   };
 }
 
@@ -963,11 +1007,21 @@ export function instantiateInternationalAirport(
       m.side = THREE.DoubleSide;
       if (!m.map && /merged/i.test(m.name || '')) {
         m.color.setHex(0x4b5563);
-        m.roughness = 0.86;
-        m.metalness = 0.08;
+        m.roughness = 0.62;
+        m.metalness = 0.12;
+        m.envMapIntensity = 1.2;
       } else {
-        if (m.roughness !== undefined) m.roughness = Math.max(0.42, Math.min(0.88, m.roughness || 0.68));
-        if (m.metalness !== undefined) m.metalness = Math.min(0.38, m.metalness || 0.12);
+        const mn = `${m.name || ''} ${mesh.name || ''}`.toLowerCase();
+        const isGlassOrMetal = /glass|window|metal|steel|roof|alu/.test(mn);
+        if (m.roughness !== undefined) {
+          m.roughness = isGlassOrMetal
+            ? Math.max(0.18, Math.min(0.45, (m.roughness || 0.45) * 0.72))
+            : Math.max(0.32, Math.min(0.76, (m.roughness || 0.68) * 0.82));
+        }
+        if (m.metalness !== undefined) {
+          m.metalness = isGlassOrMetal ? Math.max(0.28, Math.min(0.65, m.metalness || 0.35)) : Math.min(0.32, m.metalness || 0.1);
+        }
+        m.envMapIntensity = isGlassOrMetal ? 1.45 : 1.18;
       }
       if (m.transparent && m.opacity < 0.95) {
         m.depthWrite = false;
@@ -1033,8 +1087,9 @@ export function instantiateBeaverAirport(
       const m = (orig as THREE.MeshStandardMaterial).clone();
       const mn = `${m.name || ''} ${mesh.name || ''}`.toLowerCase();
       m.side = THREE.DoubleSide;
-      m.roughness = 0.78;
-      m.metalness = 0.08;
+      m.roughness = 0.62;
+      m.metalness = 0.1;
+      m.envMapIntensity = 1.15;
       if (!m.map) {
         // Untextured terrain mesh (Merged_materials) rendered pure white in source GLB —
         // skin it with dark wet coastal granite rock so canyon cliffs blend seamlessly!
@@ -1044,8 +1099,9 @@ export function instantiateBeaverAirport(
           m.bumpMap = rockOverrides.bumpMap;
           m.bumpScale = 1.25;
         }
-        m.roughness = 0.9;
-        m.metalness = 0.06;
+        m.roughness = 0.74;
+        m.metalness = 0.08;
+        m.envMapIntensity = 1.05;
         m.needsUpdate = true;
       } else if (m.transparent || /palm|shrub|plant|fence|wire|mesh/.test(mn)) {
         m.alphaTest = 0.35;
@@ -1204,9 +1260,9 @@ export function instantiateFuelTruck(template: THREE.Group): THREE.Group {
         name: src.name || 'fuel_truck_mat',
         color: src.color ? src.color.clone() : new THREE.Color(0xffffff),
         map: src.map || null,
-        roughness: 0.62,
-        metalness: 0.18,
-        envMapIntensity: 0.85,
+        roughness: 0.34,
+        metalness: 0.32,
+        envMapIntensity: 1.35,
         side: THREE.DoubleSide,
       });
       return mat;

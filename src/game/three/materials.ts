@@ -70,6 +70,7 @@ export interface GameMaterialLibrary {
   gateAmberGlow: THREE.MeshBasicMaterial;
   gateRedGlow: THREE.MeshBasicMaterial;
   gateGreenGlow: THREE.MeshBasicMaterial;
+  drainGrate: THREE.MeshStandardMaterial;
 }
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -98,144 +99,384 @@ function configureTex(
 }
 
 function createAsphaltTextures(maxAniso: number) {
-  const [cColor, ctx] = makeCanvas(512, 512);
-  const [cRough, rctx] = makeCanvas(512, 512);
+  const S = 1024;
+  const [cColor, ctx] = makeCanvas(S, S);
+  const [cRough, rctx] = makeCanvas(S, S);
+  const [cBump, bctx] = makeCanvas(S, S);
 
-  // Dark stormy asphalt base
-  ctx.fillStyle = '#1b2029';
-  ctx.fillRect(0, 0, 512, 512);
-  rctx.fillStyle = '#6c6c6c'; // semi-wet base roughness
-  rctx.fillRect(0, 0, 512, 512);
+  // Rain-darkened midnight asphalt base
+  ctx.fillStyle = '#141921';
+  ctx.fillRect(0, 0, S, S);
+  rctx.fillStyle = '#5e5e5e'; // damp aggregate base roughness (~0.37)
+  rctx.fillRect(0, 0, S, S);
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, S, S);
 
-  // Fine stone aggregate grain
-  for (let i = 0; i < 6500; i++) {
-    const x = Math.random() * 512;
-    const y = Math.random() * 512;
-    const v = 22 + Math.floor(Math.random() * 24);
-    ctx.fillStyle = `rgb(${v},${v + 3},${v + 8})`;
-    ctx.fillRect(x, y, 2, 2);
+  // Broad weathered asphalt tonal variation & repaired darker/lighter patches
+  for (let i = 0; i < 22; i++) {
+    const px = Math.random() * S;
+    const py = Math.random() * S;
+    const pw = 64 + Math.random() * 190;
+    const ph = 42 + Math.random() * 140;
+    const darker = Math.random() < 0.55;
+    ctx.fillStyle = darker ? 'rgba(9,12,17,0.34)' : 'rgba(34,41,52,0.28)';
+    ctx.fillRect(px, py, pw, ph);
+    rctx.fillStyle = darker ? 'rgba(58,58,58,0.45)' : 'rgba(112,112,112,0.35)';
+    rctx.fillRect(px, py, pw, ph);
+    // Tarred repair patch border
+    if (i < 8) {
+      ctx.strokeStyle = 'rgba(5,7,10,0.68)';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(px, py, pw, ph);
+      rctx.strokeStyle = 'rgba(22,22,22,0.8)';
+      rctx.lineWidth = 3;
+      rctx.strokeRect(px, py, pw, ph);
+    }
   }
 
-  // Glossy wet rain puddles (low roughness = mirror-like sheen under storm lights!)
-  for (let i = 0; i < 16; i++) {
-    const x = Math.random() * 512;
-    const y = Math.random() * 512;
-    const rx = 28 + Math.random() * 64;
-    const ry = 22 + Math.random() * 54;
-    const grad = rctx.createRadialGradient(x, y, 4, x, y, Math.max(rx, ry));
-    grad.addColorStop(0, 'rgba(18,18,18,0.95)');
-    grad.addColorStop(0.65, 'rgba(42,42,42,0.55)');
-    grad.addColorStop(1, 'rgba(108,108,108,0)');
+  // Fine mineral stone aggregate & bump micro-grain
+  for (let i = 0; i < 26000; i++) {
+    const x = Math.random() * S;
+    const y = Math.random() * S;
+    const v = 16 + Math.floor(Math.random() * 28);
+    ctx.fillStyle = `rgb(${v},${v + 3},${v + 7})`;
+    ctx.fillRect(x, y, 2, 2);
+    const bv = 92 + Math.floor(Math.random() * 76);
+    bctx.fillStyle = `rgb(${bv},${bv},${bv})`;
+    bctx.fillRect(x, y, 2, 2);
+  }
+
+  // Faint longitudinal rubber tyre-wear tracks
+  for (let lane = 0; lane < 3; lane++) {
+    const lx = 140 + lane * 320;
+    const g = ctx.createLinearGradient(lx - 42, 0, lx + 42, 0);
+    g.addColorStop(0, 'rgba(4,6,9,0)');
+    g.addColorStop(0.5, 'rgba(4,6,9,0.28)');
+    g.addColorStop(1, 'rgba(4,6,9,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(lx - 42, 0, 84, S);
+    const rg = rctx.createLinearGradient(lx - 42, 0, lx + 42, 0);
+    rg.addColorStop(0, 'rgba(28,28,28,0)');
+    rg.addColorStop(0.5, 'rgba(28,28,28,0.45)');
+    rg.addColorStop(1, 'rgba(28,28,28,0)');
+    rctx.fillStyle = rg;
+    rctx.fillRect(lx - 42, 0, 84, S);
+  }
+
+  // Organic irregular puddles (ultra-low roughness mirror film + flat calm bump!)
+  for (let i = 0; i < 26; i++) {
+    const cx = Math.random() * S;
+    const cy = Math.random() * S;
+    const rx = 44 + Math.random() * 115;
+    const ry = 34 + Math.random() * 92;
+    const rot = Math.random() * Math.PI;
+    const grad = rctx.createRadialGradient(cx, cy, 8, cx, cy, Math.max(rx, ry));
+    grad.addColorStop(0, 'rgba(8,8,8,0.96)');
+    grad.addColorStop(0.55, 'rgba(24,24,24,0.82)');
+    grad.addColorStop(0.84, 'rgba(65,65,65,0.4)');
+    grad.addColorStop(1, 'rgba(94,94,94,0)');
     rctx.fillStyle = grad;
     rctx.beginPath();
-    rctx.ellipse(x, y, rx, ry, Math.random() * Math.PI, 0, Math.PI * 2);
+    rctx.ellipse(cx, cy, rx, ry, rot, 0, Math.PI * 2);
     rctx.fill();
 
-    // Slightly darker puddle albedo
-    const aGrad = ctx.createRadialGradient(x, y, 4, x, y, Math.max(rx, ry));
-    aGrad.addColorStop(0, 'rgba(10,14,22,0.45)');
-    aGrad.addColorStop(1, 'rgba(10,14,22,0)');
+    // Flatten bump inside puddle water film
+    const bg = bctx.createRadialGradient(cx, cy, 8, cx, cy, Math.max(rx, ry));
+    bg.addColorStop(0, 'rgba(128,128,128,0.95)');
+    bg.addColorStop(1, 'rgba(128,128,128,0)');
+    bctx.fillStyle = bg;
+    bctx.beginPath();
+    bctx.ellipse(cx, cy, rx, ry, rot, 0, Math.PI * 2);
+    bctx.fill();
+
+    // Darken wet standing-water asphalt albedo
+    const aGrad = ctx.createRadialGradient(cx, cy, 6, cx, cy, Math.max(rx, ry));
+    aGrad.addColorStop(0, 'rgba(5,8,14,0.52)');
+    aGrad.addColorStop(1, 'rgba(5,8,14,0)');
     ctx.fillStyle = aGrad;
     ctx.beginPath();
-    ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy, rx, ry, rot, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Faint cracks
-  ctx.strokeStyle = 'rgba(8,10,14,0.65)';
-  ctx.lineWidth = 1.2;
-  for (let i = 0; i < 6; i++) {
-    let cx = Math.random() * 512;
-    let cy = Math.random() * 512;
+  // Hairline structural cracks & sealed tar seams
+  for (let i = 0; i < 16; i++) {
+    let cx = Math.random() * S;
+    let cy = Math.random() * S;
+    ctx.strokeStyle = i < 6 ? 'rgba(4,6,10,0.82)' : 'rgba(6,8,12,0.58)';
+    ctx.lineWidth = i < 6 ? 2.4 : 1.1;
+    bctx.strokeStyle = 'rgba(28,28,28,0.8)';
+    bctx.lineWidth = ctx.lineWidth + 1;
+    rctx.strokeStyle = 'rgba(18,18,18,0.75)';
+    rctx.lineWidth = ctx.lineWidth + 2;
     ctx.beginPath();
+    bctx.beginPath();
+    rctx.beginPath();
     ctx.moveTo(cx, cy);
-    for (let s = 0; s < 5; s++) {
-      cx += (Math.random() - 0.5) * 42;
-      cy += (Math.random() - 0.5) * 42;
+    bctx.moveTo(cx, cy);
+    rctx.moveTo(cx, cy);
+    for (let s = 0; s < 8; s++) {
+      cx += (Math.random() - 0.5) * 68;
+      cy += (Math.random() - 0.5) * 68;
       ctx.lineTo(cx, cy);
+      bctx.lineTo(cx, cy);
+      rctx.lineTo(cx, cy);
     }
     ctx.stroke();
+    bctx.stroke();
+    rctx.stroke();
   }
 
-  const map = configureTex(cColor, maxAniso, true, 16, 16);
-  const roughMap = configureTex(cRough, maxAniso, false, 16, 16);
-  return { map, roughMap };
+  const map = configureTex(cColor, maxAniso, true, 14, 14);
+  const roughMap = configureTex(cRough, maxAniso, false, 14, 14);
+  const bumpMap = configureTex(cBump, maxAniso, false, 14, 14);
+  return { map, roughMap, bumpMap };
 }
 
 function createRunwayTexture(maxAniso: number, vertical: boolean) {
-  const w = vertical ? 256 : 1024;
-  const h = vertical ? 1024 : 256;
+  const w = vertical ? 512 : 1024;
+  const h = vertical ? 1024 : 512;
   const [c, ctx] = makeCanvas(w, h);
+  const [rc, rctx] = makeCanvas(w, h);
 
-  ctx.fillStyle = '#181e28';
+  // Soaked dark airport runway tarmac
+  ctx.fillStyle = '#121821';
   ctx.fillRect(0, 0, w, h);
+  rctx.fillStyle = '#5c5c5c';
+  rctx.fillRect(0, 0, w, h);
 
-  // Subtle grain
-  for (let i = 0; i < 4000; i++) {
-    const v = 20 + Math.floor(Math.random() * 20);
-    ctx.fillStyle = `rgb(${v},${v + 4},${v + 10})`;
+  // Expansion concrete/asphalt lane joints
+  ctx.strokeStyle = 'rgba(6,9,14,0.48)';
+  ctx.lineWidth = 2;
+  if (!vertical) {
+    for (let x = 0; x < w; x += 64) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+    }
+  } else {
+    for (let y = 0; y < h; y += 64) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+  }
+
+  // Fine wet aggregate grain
+  for (let i = 0; i < 11000; i++) {
+    const v = 16 + Math.floor(Math.random() * 24);
+    ctx.fillStyle = `rgb(${v},${v + 4},${v + 9})`;
     ctx.fillRect(Math.random() * w, Math.random() * h, 2, 2);
   }
 
-  // Edge stripes
-  ctx.fillStyle = '#cbd5e1';
+  // Puddle gloss pockets along runway edges & touchdown dips
+  for (let i = 0; i < 20; i++) {
+    const px = Math.random() * w;
+    const py = Math.random() * h;
+    const rx = 38 + Math.random() * 88;
+    const ry = 26 + Math.random() * 68;
+    const g = rctx.createRadialGradient(px, py, 6, px, py, Math.max(rx, ry));
+    g.addColorStop(0, 'rgba(10,10,10,0.95)');
+    g.addColorStop(0.65, 'rgba(30,30,30,0.7)');
+    g.addColorStop(1, 'rgba(92,92,92,0)');
+    rctx.fillStyle = g;
+    rctx.beginPath();
+    rctx.ellipse(px, py, rx, ry, Math.random() * Math.PI, 0, Math.PI * 2);
+    rctx.fill();
+  }
+
+  // Heavy rubber jet-touchdown skid marks
   if (!vertical) {
-    ctx.fillRect(0, 10, w, 5);
-    ctx.fillRect(0, h - 15, w, 5);
-    // Dashed centerline
-    for (let x = 80; x < w - 80; x += 64) {
-      ctx.fillRect(x, h / 2 - 4, 34, 8);
+    for (let k = -3; k <= 3; k++) {
+      ctx.fillStyle = `rgba(0,0,0,${0.18 + (k % 2 === 0 ? 0.14 : 0.06)})`;
+      ctx.fillRect(96, h / 2 + k * 24 - 7, w - 192, 13);
+    }
+  } else {
+    for (let k = -3; k <= 3; k++) {
+      ctx.fillStyle = `rgba(0,0,0,${0.18 + (k % 2 === 0 ? 0.14 : 0.06)})`;
+      ctx.fillRect(w / 2 + k * 24 - 7, 96, 13, h - 192);
+    }
+  }
+
+  // Slightly worn, rain-wet painted runway markings (high contrast even in storm!)
+  ctx.fillStyle = 'rgba(220,230,242,0.88)';
+  if (!vertical) {
+    ctx.fillRect(0, 18, w, 10);
+    ctx.fillRect(0, h - 28, w, 10);
+    for (let x = 140; x < w - 140; x += 68) {
+      ctx.fillRect(x, h / 2 - 6, 38, 12);
     }
     // Threshold piano keys
-    for (let y = 26; y < h - 26; y += 22) {
-      ctx.fillRect(18, y, 42, 11);
-      ctx.fillRect(w - 60, y, 42, 11);
+    for (let y = 48; y < h - 48; y += 38) {
+      ctx.fillRect(20, y, 56, 20);
+      ctx.fillRect(w - 76, y, 56, 20);
     }
-    // Touchdown marks & labels
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = 'bold 34px Barlow Condensed, sans-serif';
+    // Aiming point blocks
+    ctx.fillRect(230, h * 0.24, 92, 34);
+    ctx.fillRect(230, h * 0.76 - 34, 92, 34);
+    ctx.fillRect(w - 322, h * 0.24, 92, 34);
+    ctx.fillRect(w - 322, h * 0.76 - 34, 92, 34);
+    // Yellow stop/taxi hold bars at edges
+    ctx.fillStyle = 'rgba(245,185,48,0.84)';
+    ctx.fillRect(156, 32, 6, 56);
+    ctx.fillRect(w - 162, h - 88, 6, 56);
+    // Numerals
+    ctx.fillStyle = 'rgba(232,240,250,0.92)';
+    ctx.font = 'bold 64px Barlow Condensed, sans-serif';
     ctx.textAlign = 'center';
     ctx.save();
-    ctx.translate(92, h / 2);
+    ctx.translate(114, h / 2);
     ctx.rotate(Math.PI / 2);
-    ctx.fillText('09', 0, 10);
+    ctx.fillText('09L', 0, 18);
     ctx.restore();
     ctx.save();
-    ctx.translate(w - 92, h / 2);
+    ctx.translate(w - 114, h / 2);
     ctx.rotate(-Math.PI / 2);
-    ctx.fillText('27', 0, 10);
+    ctx.fillText('27R', 0, 18);
     ctx.restore();
   } else {
-    ctx.fillRect(10, 0, 5, h);
-    ctx.fillRect(w - 15, 0, 5, h);
-    for (let y = 80; y < h - 80; y += 64) {
-      ctx.fillRect(w / 2 - 4, y, 8, 34);
+    ctx.fillRect(18, 0, 10, h);
+    ctx.fillRect(w - 28, 0, 10, h);
+    for (let y = 140; y < h - 140; y += 68) {
+      ctx.fillRect(w / 2 - 6, y, 12, 38);
     }
-    for (let x = 26; x < w - 26; x += 22) {
-      ctx.fillRect(x, 18, 11, 42);
-      ctx.fillRect(x, h - 60, 11, 42);
+    for (let x = 48; x < w - 48; x += 38) {
+      ctx.fillRect(x, 20, 20, 56);
+      ctx.fillRect(x, h - 76, 20, 56);
     }
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = 'bold 34px Barlow Condensed, sans-serif';
+    ctx.fillRect(w * 0.24, 230, 34, 92);
+    ctx.fillRect(w * 0.76 - 34, 230, 34, 92);
+    ctx.fillRect(w * 0.24, h - 322, 34, 92);
+    ctx.fillRect(w * 0.76 - 34, h - 322, 34, 92);
+    ctx.fillStyle = 'rgba(245,185,48,0.84)';
+    ctx.fillRect(32, 156, 56, 6);
+    ctx.fillRect(w - 88, h - 162, 56, 6);
+    ctx.fillStyle = 'rgba(232,240,250,0.92)';
+    ctx.font = 'bold 64px Barlow Condensed, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('18', w / 2, 98);
-    ctx.fillText('36', w / 2, h - 76);
+    ctx.fillText('18R', w / 2, 134);
+    ctx.fillText('36L', w / 2, h - 98);
   }
 
-  // Rubber tire skid streak along center
-  ctx.fillStyle = 'rgba(0,0,0,0.34)';
-  if (!vertical) {
-    ctx.fillRect(80, h / 2 - 22, w - 160, 12);
-    ctx.fillRect(80, h / 2 + 10, w - 160, 12);
-  } else {
-    ctx.fillRect(w / 2 - 22, 80, 12, h - 160);
-    ctx.fillRect(w / 2 + 10, 80, 12, h - 160);
-  }
-
+  // Painted markings are slightly glossier when wet
   const tex = configureTex(c, maxAniso, true, 1, 1);
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
-  return tex;
+  const roughMap = configureTex(rc, maxAniso, false, 1, 1);
+  roughMap.wrapS = THREE.ClampToEdgeWrapping;
+  roughMap.wrapT = THREE.ClampToEdgeWrapping;
+  return { map: tex, roughMap };
+}
+
+function createTaxiwayAndApronTextures(maxAniso: number) {
+  // Yellow-marked wet taxiway
+  const S = 512;
+  const [cT, tctx] = makeCanvas(S, S);
+  const [cA, actx] = makeCanvas(S, S);
+  const [cAR, arctx] = makeCanvas(S, S);
+
+  tctx.fillStyle = '#171d26';
+  tctx.fillRect(0, 0, S, S);
+  actx.fillStyle = '#242b36';
+  actx.fillRect(0, 0, S, S);
+  arctx.fillStyle = '#686868';
+  arctx.fillRect(0, 0, S, S);
+
+  // Concrete slab expansion joints on apron
+  actx.strokeStyle = 'rgba(9,13,19,0.68)';
+  actx.lineWidth = 3;
+  arctx.strokeStyle = 'rgba(24,24,24,0.85)';
+  arctx.lineWidth = 4;
+  for (let i = 0; i <= S; i += 128) {
+    actx.beginPath();
+    actx.moveTo(i, 0);
+    actx.lineTo(i, S);
+    actx.moveTo(0, i);
+    actx.lineTo(S, i);
+    actx.stroke();
+    arctx.beginPath();
+    arctx.moveTo(i, 0);
+    arctx.lineTo(i, S);
+    arctx.moveTo(0, i);
+    arctx.lineTo(S, i);
+    arctx.stroke();
+  }
+
+  // Fine mineral grain & weathering stains
+  for (let i = 0; i < 8500; i++) {
+    const x = Math.random() * S;
+    const y = Math.random() * S;
+    const v = 18 + Math.floor(Math.random() * 24);
+    tctx.fillStyle = `rgb(${v},${v + 3},${v + 7})`;
+    tctx.fillRect(x, y, 2, 2);
+    const av = 30 + Math.floor(Math.random() * 26);
+    actx.fillStyle = `rgb(${av},${av + 4},${av + 8})`;
+    actx.fillRect(x, y, 2, 2);
+  }
+
+  // Subtle oil & water stains on concrete apron
+  for (let i = 0; i < 18; i++) {
+    const x = Math.random() * S;
+    const y = Math.random() * S;
+    const r = 20 + Math.random() * 58;
+    const g = actx.createRadialGradient(x, y, 4, x, y, r);
+    g.addColorStop(0, i < 6 ? 'rgba(6,8,12,0.48)' : 'rgba(12,18,26,0.34)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    actx.fillStyle = g;
+    actx.beginPath();
+    actx.arc(x, y, r, 0, Math.PI * 2);
+    actx.fill();
+
+    const rg = arctx.createRadialGradient(x, y, 4, x, y, r);
+    rg.addColorStop(0, 'rgba(14,14,14,0.9)');
+    rg.addColorStop(1, 'rgba(104,104,104,0)');
+    arctx.fillStyle = rg;
+    arctx.beginPath();
+    arctx.arc(x, y, r, 0, Math.PI * 2);
+    arctx.fill();
+  }
+
+  // Taxiway yellow centerline + double edge stripe + direction chevron
+  tctx.fillStyle = 'rgba(245,180,32,0.82)';
+  tctx.fillRect(0, 12, S, 8);
+  tctx.fillRect(0, S - 20, S, 8);
+  for (let x = 20; x < S; x += 64) {
+    tctx.fillRect(x, S / 2 - 4, 34, 8);
+  }
+
+  // Apron hazard & bay guidance stripes
+  actx.strokeStyle = 'rgba(245,180,32,0.52)';
+  actx.lineWidth = 5;
+  actx.strokeRect(24, 24, S - 48, S - 48);
+  actx.fillStyle = 'rgba(220,230,242,0.36)';
+  actx.fillRect(S / 2 - 22, S / 2 - 4, 44, 8);
+  actx.fillRect(S / 2 - 4, S / 2 - 22, 8, 44);
+
+  return {
+    taxiwayMap: configureTex(cT, maxAniso, true, 6, 2),
+    apronMap: configureTex(cA, maxAniso, true, 6, 6),
+    apronRough: configureTex(cAR, maxAniso, false, 6, 6),
+  };
+}
+
+function createDrainGrateTexture(maxAniso: number) {
+  const [c, ctx] = makeCanvas(128, 256);
+  ctx.fillStyle = '#090d14';
+  ctx.fillRect(0, 0, 128, 256);
+  // Concrete drainage border
+  ctx.strokeStyle = '#364152';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(5, 5, 118, 246);
+  // Wet steel grate bars
+  ctx.fillStyle = '#475569';
+  for (let y = 18; y < 240; y += 20) {
+    ctx.fillRect(14, y, 100, 9);
+  }
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(58, 12, 12, 232);
+  return configureTex(c, maxAniso, true, 1, 1);
 }
 
 function createTerminalGlassTexture(maxAniso: number) {
@@ -682,9 +923,19 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): GameMateri
   const asphalt = createAsphaltTextures(maxAniso);
   trackTex(asphalt.map);
   trackTex(asphalt.roughMap);
+  trackTex(asphalt.bumpMap);
 
-  const rwyHTex = trackTex(createRunwayTexture(maxAniso, false));
-  const rwyVTex = trackTex(createRunwayTexture(maxAniso, true));
+  const rwyH = createRunwayTexture(maxAniso, false);
+  const rwyV = createRunwayTexture(maxAniso, true);
+  trackTex(rwyH.map);
+  trackTex(rwyH.roughMap);
+  trackTex(rwyV.map);
+  trackTex(rwyV.roughMap);
+  const taxiApron = createTaxiwayAndApronTextures(maxAniso);
+  trackTex(taxiApron.taxiwayMap);
+  trackTex(taxiApron.apronMap);
+  trackTex(taxiApron.apronRough);
+  const drainGrateTex = trackTex(createDrainGrateTexture(maxAniso));
   const termGlassTex = trackTex(createTerminalGlassTexture(maxAniso));
   const metalTex = trackTex(createCorrugatedMetalTexture(maxAniso));
   const gzSkin = createGodzillaSkinTextures(maxAniso);
@@ -707,17 +958,23 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): GameMateri
 
   const groundGrass = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x0b1518,
-      roughness: 0.92,
-      metalness: 0.05,
+      color: 0x091114,
+      roughness: 0.9,
+      metalness: 0.04,
     })
   );
 
+  // Differentiated rain-soaked PBR surfaces (rough aggregate vs smoother puddle film!)
   const asphaltWet = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1a212b,
-      roughness: 0.72,
-      metalness: 0.08,
+      map: asphalt.map,
+      roughnessMap: asphalt.roughMap,
+      bumpMap: asphalt.bumpMap,
+      bumpScale: 0.08,
+      color: 0xc2cbd6,
+      roughness: 0.56,
+      metalness: 0.16,
+      envMapIntensity: 1.35,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -726,9 +983,11 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): GameMateri
 
   const asphaltRunwayH = trackMat(
     new THREE.MeshStandardMaterial({
-      map: rwyHTex,
-      roughness: 0.62,
-      metalness: 0.1,
+      map: rwyH.map,
+      roughnessMap: rwyH.roughMap,
+      roughness: 0.46,
+      metalness: 0.18,
+      envMapIntensity: 1.45,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
@@ -737,9 +996,11 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): GameMateri
 
   const asphaltRunwayV = trackMat(
     new THREE.MeshStandardMaterial({
-      map: rwyVTex,
-      roughness: 0.62,
-      metalness: 0.1,
+      map: rwyV.map,
+      roughnessMap: rwyV.roughMap,
+      roughness: 0.46,
+      metalness: 0.18,
+      envMapIntensity: 1.45,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
@@ -748,9 +1009,11 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): GameMateri
 
   const taxiway = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1c232d,
-      roughness: 0.68,
-      metalness: 0.08,
+      map: taxiApron.taxiwayMap,
+      roughnessMap: asphalt.roughMap,
+      roughness: 0.5,
+      metalness: 0.15,
+      envMapIntensity: 1.35,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -759,9 +1022,11 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): GameMateri
 
   const apronConcrete = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x262e39,
-      roughness: 0.58,
-      metalness: 0.1,
+      map: taxiApron.apronMap,
+      roughnessMap: taxiApron.apronRough,
+      roughness: 0.54,
+      metalness: 0.14,
+      envMapIntensity: 1.3,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -770,10 +1035,14 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): GameMateri
 
   const driftPad = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x17202b,
+      map: asphalt.map,
+      color: 0x9aa8ba,
       roughnessMap: asphalt.roughMap,
-      roughness: 0.34, // extra glossy wet drift surface!
-      metalness: 0.25,
+      bumpMap: asphalt.bumpMap,
+      bumpScale: 0.04,
+      roughness: 0.28, // soaked mirror-like wet drift pad
+      metalness: 0.3,
+      envMapIntensity: 1.6,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -1198,6 +1467,17 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): GameMateri
   const gateAmberGlow = trackMat(new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
   const gateRedGlow = trackMat(new THREE.MeshBasicMaterial({ color: 0xef4444 }));
   const gateGreenGlow = trackMat(new THREE.MeshBasicMaterial({ color: 0x22c55e }));
+  const drainGrate = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: drainGrateTex,
+      roughness: 0.26,
+      metalness: 0.72,
+      envMapIntensity: 1.4,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    })
+  );
 
   return {
     groundGrass,
@@ -1261,6 +1541,7 @@ export function createMaterialLibrary(renderer: THREE.WebGLRenderer): GameMateri
     gateAmberGlow,
     gateRedGlow,
     gateGreenGlow,
+    drainGrate,
     dispose: () => {
       textures.forEach((t) => t.dispose());
       materials.forEach((m) => m.dispose());

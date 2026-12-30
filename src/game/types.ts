@@ -304,6 +304,17 @@ export interface WeatherState {
   thunderDelay: number;
   fogDensity: number;
   time: number;
+  // Enhanced midnight thunderstorm telemetry
+  lightningDistance?: number; // 0 = overhead, 1 = distant horizon
+  lightningIntensity?: number; // 0.35..1.0 strike strength
+  lightningDirAngle?: number; // radians around player
+  windStrength?: number; // 0.25..1.0 gust strength
+  windTarget?: number;
+  windAngle?: number; // prevailing wind direction (radians)
+  pendingThunderDist?: number;
+  pendingThunderStrength?: number;
+  strikeSubFlashes?: number;
+  strikeSubTimer?: number;
 }
 
 export interface AirportZone {

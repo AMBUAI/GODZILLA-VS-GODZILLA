@@ -7,7 +7,7 @@ import {
   instantiateLandmine,
   instantiateMinigun,
   instantiateR32,
-  instantiateRoofMachineGun,
+  instantiateFlakAdatsTurret,
   loadGameAssets,
   type LoadedDriverAsset,
   type LoadedGodzillaAsset,
@@ -18,12 +18,17 @@ import {
 import { buildCockpitRig, type CockpitRig } from './cockpit';
 import { createMaterialLibrary, type GameMaterialLibrary } from './materials';
 import { WORLD_SCALE } from './models';
+import { StormSystem } from './stormSystem';
 import { buildWorld3D, type World3DRig, type WorldExtraAssets } from './world3d';
 
 // Pre-allocated math helpers (zero GC inside render loop!)
 const _vA = new THREE.Vector3();
 const _vB = new THREE.Vector3();
 const _vC = new THREE.Vector3();
+const _gzWorldPos = new THREE.Vector3();
+const _gzBreathImpactPos = new THREE.Vector3();
+const _leftFootPos = new THREE.Vector3();
+const _rightFootPos = new THREE.Vector3();
 const _jawPos = new THREE.Vector3();
 const _mouthForward = new THREE.Vector3();
 const _samplePos = new THREE.Vector3();
@@ -32,7 +37,6 @@ const _axis = new THREE.Vector3();
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
 
-const MAX_RAIN = 560;
 const MAX_PARTICLES = 260;
 const MAX_PROJECTILES = 140;
 const MAX_MINES = 30;
@@ -43,10 +47,10 @@ const MAX_SHOCKWAVES = 16;
 interface MountedWeaponsRig {
   heavyGunGroup: THREE.Group;
   heavyGunModel: THREE.Group;
-  heavyGunFlash: THREE.Mesh;
+  heavyGunFlashLeft: THREE.Mesh;
+  heavyGunFlashRight: THREE.Mesh;
   launcherLeft: THREE.Group;
   launcherRight: THREE.Group;
-  missilePodGroup: THREE.Group;
   mineHatchGroup: THREE.Group;
   oilNozzleGroup: THREE.Group;
   minigunLeftGroup: THREE.Group;
@@ -74,6 +78,7 @@ export class GameRenderer3D {
   private world3d: World3DRig;
   private worldExtraAssets: WorldExtraAssets | null = null;
   private readonly cockpit: CockpitRig;
+  private readonly storm: StormSystem;
 
   // Real GLB Actor Roots
   private readonly carRoot = new THREE.Group();
@@ -100,6 +105,7 @@ export class GameRenderer3D {
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly lightningLight: THREE.DirectionalLight;
   private readonly impactLight: THREE.PointLight;
+  private readonly gzDorsalLight: THREE.PointLight;
 
   // Atomic breath 3D beam meshes
   private readonly breathGroup: THREE.Group;
@@ -107,14 +113,6 @@ export class GameRenderer3D {
   private readonly breathGlow: THREE.Mesh;
   private readonly breathTelegraph: THREE.Mesh;
   private readonly breathImpactOrb: THREE.Mesh;
-
-  // Lightning bolt mesh
-  private readonly lightningLine: THREE.Line;
-
-  // Heavy rain around camera
-  private readonly rainLines: THREE.LineSegments;
-  private readonly rainPos: Float32Array;
-  private readonly rainSeeds: Float32Array;
 
   // Instanced VFX pools
   private readonly particleInst: THREE.InstancedMesh;
@@ -166,12 +164,12 @@ export class GameRenderer3D {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x162438);
-    this.scene.fog = new THREE.FogExp2(0x132033, 0.00028);
+    this.scene.background = new THREE.Color(0x0b1320);
+    this.scene.fog = new THREE.FogExp2(0x0d1726, 0.00105);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.45;
+    this.scene.environmentIntensity = 0.42;
     pmrem.dispose();
 
     this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.12, 6500);
@@ -179,11 +177,11 @@ export class GameRenderer3D {
     this.camera.add(this.cockpit.root);
     this.scene.add(this.camera);
 
-    // Cinematic Storm-Twilight Lighting Rig so BOTH real 3D airports read clearly!
-    this.hemiLight = new THREE.HemisphereLight(0xaad0f7, 0x243447, 1.32);
+    // Photorealistic Midnight Thunderstorm Lighting Rig (moody storm contrast with clear road readability)
+    this.hemiLight = new THREE.HemisphereLight(0x7aa6d6, 0x162230, 0.92);
     this.scene.add(this.hemiLight);
 
-    this.moonKey = new THREE.DirectionalLight(0xdceeff, 1.55);
+    this.moonKey = new THREE.DirectionalLight(0xc2dcff, 1.18);
     this.moonKey.position.set(160, 190, -110);
     this.moonKey.castShadow = !this.isSoftwareGl;
     this.moonKey.shadow.mapSize.set(1024, 1024);
@@ -198,16 +196,24 @@ export class GameRenderer3D {
     this.moonKey.shadow.normalBias = 0.025;
     this.scene.add(this.moonKey, this.moonKey.target);
 
-    const stormRimLight = new THREE.DirectionalLight(0x7dd3fc, 0.72);
+    const stormRimLight = new THREE.DirectionalLight(0x60a5fa, 0.56);
     stormRimLight.position.set(-140, 85, 160);
     this.scene.add(stormRimLight);
 
-    this.lightningLight = new THREE.DirectionalLight(0xcce8ff, 0);
+    this.lightningLight = new THREE.DirectionalLight(0xdbeafe, 0);
     this.lightningLight.position.set(-80, 180, -120);
     this.scene.add(this.lightningLight);
 
-    this.impactLight = new THREE.PointLight(0x38bdf8, 0, 125, 1.4);
+    this.impactLight = new THREE.PointLight(0x38bdf8, 0, 140, 1.35);
     this.scene.add(this.impactLight);
+
+    // Localized Godzilla dorsal glow illuminating nearby mist, rain, wet tarmac & buildings
+    this.gzDorsalLight = new THREE.PointLight(0x0ea5e9, 14, 190, 1.35);
+    this.scene.add(this.gzDorsalLight);
+
+    // Unified Storm System (sky dome, branching lightning, mist, GPU rain, wet puddles & physical spray)
+    this.storm = new StormSystem();
+    this.storm.attachToScene(this.scene);
 
     this.mats = createMaterialLibrary(this.renderer);
     this.world3d = buildWorld3D(
@@ -287,32 +293,7 @@ export class GameRenderer3D {
     this.breathGroup.visible = false;
     this.scene.add(this.breathGroup);
 
-    // 3D Sky Lightning Bolt
-    const boltGeo = new THREE.BufferGeometry();
-    boltGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(12 * 3), 3));
-    this.lightningLine = new THREE.Line(
-      boltGeo,
-      new THREE.LineBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.9 })
-    );
-    this.lightningLine.visible = false;
-    this.scene.add(this.lightningLine);
-
-    // Heavy 3D Rain
-    this.rainPos = new Float32Array(MAX_RAIN * 2 * 3);
-    this.rainSeeds = new Float32Array(MAX_RAIN * 3);
-    for (let i = 0; i < MAX_RAIN; i++) {
-      this.rainSeeds[i * 3] = (Math.random() - 0.5) * 140;
-      this.rainSeeds[i * 3 + 1] = Math.random() * 65;
-      this.rainSeeds[i * 3 + 2] = (Math.random() - 0.5) * 140;
-    }
-    const rainGeo = new THREE.BufferGeometry();
-    rainGeo.setAttribute('position', new THREE.BufferAttribute(this.rainPos, 3));
-    this.rainLines = new THREE.LineSegments(
-      rainGeo,
-      new THREE.LineBasicMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.28 })
-    );
-    this.rainLines.frustumCulled = false;
-    this.scene.add(this.rainLines);
+    // (Branching 3D lightning & GPU 3-depth rain are now managed by this.storm)
 
     // Instanced VFX Pools (landmines now use REAL landmine.glb pool!)
     this.particleInst = new THREE.InstancedMesh(
@@ -382,24 +363,25 @@ export class GameRenderer3D {
         this.r32Asset = r32;
         this.carBodyGroup.add(r32.scene);
 
-        // Headlight beams mounted cleanly at the R32 front fascia
-        const hlL = new THREE.SpotLight(0xfff4d6, 95, 115, Math.PI / 5, 0.55, 1.3);
+        // Headlight beams mounted cleanly at the R32 front fascia (+ volumetric rain-cutting cones!)
+        const hlL = new THREE.SpotLight(0xfff4d6, 135, 138, Math.PI / 4.6, 0.52, 1.2);
         hlL.position.set(2.26, 0.66, -0.68);
-        hlL.target.position.set(34, -0.4, -0.8);
-        const hlR = new THREE.SpotLight(0xfff4d6, 95, 115, Math.PI / 5, 0.55, 1.3);
+        hlL.target.position.set(38, -0.4, -0.8);
+        const hlR = new THREE.SpotLight(0xfff4d6, 135, 138, Math.PI / 4.6, 0.52, 1.2);
         hlR.position.set(2.26, 0.66, 0.68);
-        hlR.target.position.set(34, -0.4, 0.8);
+        hlR.target.position.set(38, -0.4, 0.8);
         this.carBodyGroup.add(hlL, hlL.target, hlR, hlR.target);
+        this.storm.attachHeadlightCones(this.carBodyGroup);
 
         // 2. Real Race Driver GLB aligned cleanly on the R32 RHD seat!
         const driver = instantiateDriver(bundle.driverTemplate);
         this.driverAsset = driver;
         this.carBodyGroup.add(driver.scene);
 
-        // 3. Flush-mounted 6-weapon system featuring REAL downloaded minigun GLBs & roof combat machine gun GLB!
+        // 3. Flush-mounted weapon system featuring REAL downloaded minigun GLBs & Flak Cannon + ADATS turret GLB!
         const mgLeftModel = instantiateMinigun(bundle.minigunTemplate);
         const mgRightModel = instantiateMinigun(bundle.minigunTemplate);
-        const roofGun = instantiateRoofMachineGun(bundle.roofGunTemplate);
+        const roofGun = instantiateFlakAdatsTurret(bundle.roofGunTemplate);
         this.weaponsRig = this.buildMountedWeapons(mgLeftModel.scene, mgRightModel.scene, roofGun, r32.dims.roofY);
         this.carRoot.visible = true;
 
@@ -466,21 +448,25 @@ export class GameRenderer3D {
     const steel = new THREE.MeshStandardMaterial({ color: 0x333c4a, roughness: 0.32, metalness: 0.9 });
     const redTip = new THREE.MeshStandardMaterial({ color: 0xb91c1c, emissive: 0x7f1d1d, emissiveIntensity: 0.4, roughness: 0.4 });
 
-    // 1. REAL Downloaded Car Combat Machine Gun GLB seated flush on center roof!
+    // 1. REAL Flak Cannon with ADATS Missiles GLB seated flush on center roof!
     const heavyGunGroup = new THREE.Group();
-    heavyGunGroup.position.set(-0.22, roofY - 0.02, 0);
-    const turretBase = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 0.06, 12), gunmetal);
-    turretBase.position.y = 0.02;
+    heavyGunGroup.position.set(-0.34, roofY - 0.03, 0);
+    const turretBase = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.43, 0.06, 20), gunmetal);
+    turretBase.position.y = 0.01;
+    turretBase.receiveShadow = true;
     const heavyGunModel = roofGun.scene;
-    heavyGunModel.position.y = 0.04;
-    const heavyGunFlash = new THREE.Mesh(
-      new THREE.ConeGeometry(0.16, 0.54, 8),
-      new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.92 })
-    );
-    heavyGunFlash.rotation.z = -Math.PI / 2;
-    heavyGunFlash.position.set(roofGun.barrelOffsetX + 0.22, roofGun.muzzleY + 0.04, 0);
-    heavyGunFlash.visible = false;
-    heavyGunGroup.add(turretBase, heavyGunModel, heavyGunFlash);
+    heavyGunModel.position.y = 0.02;
+    const flashGeo = new THREE.ConeGeometry(0.14, 0.56, 8);
+    const flashMat = new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.92 });
+    const heavyGunFlashLeft = new THREE.Mesh(flashGeo, flashMat);
+    heavyGunFlashLeft.rotation.z = -Math.PI / 2;
+    heavyGunFlashLeft.position.set(roofGun.barrelOffsetX + 0.24, roofGun.muzzleY + 0.02, -roofGun.barrelOffsetZ);
+    heavyGunFlashLeft.visible = false;
+    const heavyGunFlashRight = new THREE.Mesh(flashGeo, flashMat);
+    heavyGunFlashRight.rotation.z = -Math.PI / 2;
+    heavyGunFlashRight.position.set(roofGun.barrelOffsetX + 0.24, roofGun.muzzleY + 0.02, roofGun.barrelOffsetZ);
+    heavyGunFlashRight.visible = false;
+    heavyGunGroup.add(turretBase, heavyGunModel, heavyGunFlashLeft, heavyGunFlashRight);
     this.carBodyGroup.add(heavyGunGroup);
 
     // 2. Dual Side Rocket / Grenade Launchers — sleek compact pods hugged tight to rear quarter panels!
@@ -512,22 +498,7 @@ export class GameRenderer3D {
     mineHatchGroup.add(hatch, stripe);
     this.carBodyGroup.add(mineHatchGroup);
 
-    // 4. Roof 10-Missile Salvo Pod — sleek, slim rack flush on rear roof!
-    const missilePodGroup = new THREE.Group();
-    missilePodGroup.position.set(-0.76, roofY - 0.02, 0);
-    const podBox = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 0.62), gunmetal);
-    podBox.position.y = 0.07;
-    missilePodGroup.add(podBox);
-    for (let i = 0; i < 5; i++) {
-      const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.09, 8), redTip);
-      tip.rotation.z = -Math.PI / 2;
-      tip.position.set(0.24, 0.095, -0.22 + i * 0.11);
-      const tip2 = tip.clone();
-      tip2.position.y = 0.035;
-      missilePodGroup.add(tip, tip2);
-    }
-    missilePodGroup.rotation.z = 0.12;
-    this.carBodyGroup.add(missilePodGroup);
+    // (ADATS missile pods are integrated directly into the roof Flak/ADATS turret GLB)
 
     // 5. Rear Oil Spill Nozzle & Tank
     const oilNozzleGroup = new THREE.Group();
@@ -560,10 +531,10 @@ export class GameRenderer3D {
     return {
       heavyGunGroup,
       heavyGunModel,
-      heavyGunFlash,
+      heavyGunFlashLeft,
+      heavyGunFlashRight,
       launcherLeft,
       launcherRight,
-      missilePodGroup,
       mineHatchGroup,
       oilNozzleGroup,
       minigunLeftGroup: mgL.g,
@@ -787,13 +758,13 @@ export class GameRenderer3D {
           : car.damageStage === 2 ? 0x1e1815
           : 0x261712;
         this.r32Asset.bodyPaintMat.color.setHex(shade);
-        this.r32Asset.bodyPaintMat.roughness = 0.2 + car.damageStage * 0.18;
+        this.r32Asset.bodyPaintMat.roughness = 0.12 + car.damageStage * 0.16;
       }
 
       const braking = inp.brake > 0.1 || inp.handbrake || car.isDrifting;
-      for (const bm of this.r32Asset.brakeMats) bm.emissiveIntensity = braking ? 3.2 : 1.1;
+      for (const bm of this.r32Asset.brakeMats) bm.emissiveIntensity = braking ? 3.8 : 1.25;
       const reversing = car.gear < 0;
-      for (const rm of this.r32Asset.reverseLightMats) rm.emissiveIntensity = reversing ? 3.0 : 0.22;
+      for (const rm of this.r32Asset.reverseLightMats) rm.emissiveIntensity = reversing ? 3.2 : 0.24;
     }
 
     this.animateDriverBones(engine, inp);
@@ -803,20 +774,20 @@ export class GameRenderer3D {
       const wr = this.weaponsRig;
       const angleToGz = Math.atan2(gz.y - car.y, gz.x - car.x) - car.angle;
       const wg = engine.weapons.HEAVY_GUN;
-      wr.heavyGunGroup.position.y = wr.roofY - 0.02 + wg.deployAnim * 0.05;
+      const wm = engine.weapons.MISSILE_BARRAGE;
+      wr.heavyGunGroup.position.y = wr.roofY - 0.03 + wg.deployAnim * 0.03 + wm.deployAnim * 0.03;
       wr.heavyGunGroup.rotation.y = -angleToGz;
-      wr.heavyGunModel.position.x = -wg.recoil * 0.12;
-      wr.heavyGunFlash.visible = wg.recoil > 0.45;
+      wr.heavyGunModel.position.x = -wg.recoil * 0.11 - wm.recoil * 0.07;
+      wr.heavyGunModel.rotation.z = wm.deployAnim * 0.1 + wm.recoil * 0.05;
+      const flakFlash = wg.recoil > 0.45;
+      wr.heavyGunFlashLeft.visible = flakFlash;
+      wr.heavyGunFlashRight.visible = flakFlash;
 
       const wl = engine.weapons.LAUNCHER;
       wr.launcherLeft.position.z = -0.96 - wl.deployAnim * 0.06;
       wr.launcherRight.position.z = 0.96 + wl.deployAnim * 0.06;
       wr.launcherLeft.position.x = -0.56 - wl.recoil * 0.1;
       wr.launcherRight.position.x = -0.56 - wl.recoil * 0.1;
-
-      const wm = engine.weapons.MISSILE_BARRAGE;
-      wr.missilePodGroup.rotation.z = 0.12 + wm.deployAnim * 0.22;
-      wr.missilePodGroup.position.y = wr.roofY - 0.02 + wm.deployAnim * 0.06;
 
       const wmg = engine.weapons.MINIGUN;
       wr.minigunLeftGroup.position.z = -0.96 - wmg.deployAnim * 0.05;
@@ -904,26 +875,31 @@ export class GameRenderer3D {
       this.impactLight.intensity = 0;
     }
 
-    // Stormy twilight lightning flash
+    // Midnight thunderstorm lighting & atmospheric fog (scales safely with camera altitude)
     const lf = engine.weather.lightningFlash;
-    this.lightningLight.intensity = lf * 2.1;
-    this.scene.background = _color.setHex(lf > 0.25 ? 0x2c4260 : 0x162438);
-    (this.scene.fog as THREE.FogExp2).color.setHex(lf > 0.25 ? 0x263b57 : 0x132033);
+    const lAngle = engine.weather.lightningDirAngle ?? -1.1;
+    const carBraking = inp.brake > 0.1 || inp.handbrake || car.isDrifting;
+    const isTopDown = engine.cameraMode === 'TOP_DOWN';
+    const baseFog = isTopDown ? 0.00058 : 0.00105;
+    const fog = this.scene.fog as THREE.FogExp2;
+    fog.density = Math.max(0.00035, baseFog * (1.0 - lf * 0.24) + (engine.weather.rainIntensity - 0.7) * 0.00022);
+    fog.color.setHex(lf > 0.25 ? 0x243b5c : 0x0d1726);
+    this.scene.background = _color.setHex(lf > 0.25 ? 0x223856 : 0x0b1320);
 
-    if (engine.weather.lightningBolt && lf > 0.08) {
-      this.lightningLine.visible = true;
-      const arr = this.lightningLine.geometry.attributes.position.array as Float32Array;
-      const bx = cx + 80;
-      const bz = cz - 180;
-      for (let i = 0; i < 12; i++) {
-        arr[i * 3] = bx + (Math.random() - 0.5) * 14;
-        arr[i * 3 + 1] = 160 - i * 14;
-        arr[i * 3 + 2] = bz + (Math.random() - 0.5) * 12;
-      }
-      this.lightningLine.geometry.attributes.position.needsUpdate = true;
-    } else {
-      this.lightningLine.visible = false;
-    }
+    this.lightningLight.position.set(
+      cx + Math.cos(lAngle) * 160,
+      195,
+      cz + Math.sin(lAngle) * 160
+    );
+    this.lightningLight.intensity = lf * 3.1;
+    this.hemiLight.intensity = 0.92 + lf * 0.65;
+
+    // Localized Godzilla blue dorsal light illuminates nearby fog, wet tarmac & buildings
+    const gzDorsal = gz.dorsalGlow + (showBeam ? 1.1 : showTelegraph ? 0.6 : 0);
+    _gzWorldPos.set(gx, gzGround + 22, gzz);
+    this.gzDorsalLight.position.copy(_gzWorldPos);
+    this.gzDorsalLight.intensity = gz.action === 'DEFEATED' ? 4 : 18 + gzDorsal * 95;
+    _gzBreathImpactPos.set(gz.breathImpactX * s, Math.max(0.5, gz.breathImpactZ * s), gz.breathImpactY * s);
 
     this.moonKey.position.set(cx + 95, 130, cz - 80);
     this.moonKey.target.position.set(cx, 0, cz);
@@ -931,26 +907,36 @@ export class GameRenderer3D {
 
     this.updateCamera(engine, dt, cx, cy, cz, inp, lf, showOrb ? 1 : 0);
 
-    // Heavy 3D Rain around active camera
-    const rArr = this.rainPos;
-    const camX = this.camera.position.x;
-    const camY = this.camera.position.y;
-    const camZ = this.camera.position.z;
-    for (let i = 0; i < MAX_RAIN; i++) {
-      let ry = this.rainSeeds[i * 3 + 1] - dt * 68;
-      if (ry < -10) ry += 72;
-      this.rainSeeds[i * 3 + 1] = ry;
-      const rx = camX + this.rainSeeds[i * 3];
-      const rz = camZ + this.rainSeeds[i * 3 + 2];
-      const wy = Math.max(0, camY - 22) + ry;
-      rArr[i * 6] = rx;
-      rArr[i * 6 + 1] = wy;
-      rArr[i * 6 + 2] = rz;
-      rArr[i * 6 + 3] = rx - 0.45;
-      rArr[i * 6 + 4] = wy - 3.6;
-      rArr[i * 6 + 5] = rz;
+    // Physical R32 & Godzilla water interaction (ripples, splashes, spray & audio)
+    this.storm.updateCarWater(car, carBraking, dt, engine.audio);
+    let lfPos: THREE.Vector3 | null = null;
+    let rfPos: THREE.Vector3 | null = null;
+    if (this.gzAsset?.bones.leftFoot) {
+      this.gzAsset.bones.leftFoot.getWorldPosition(_leftFootPos);
+      lfPos = _leftFootPos;
     }
-    this.rainLines.geometry.attributes.position.needsUpdate = true;
+    if (this.gzAsset?.bones.rightFoot) {
+      this.gzAsset.bones.rightFoot.getWorldPosition(_rightFootPos);
+      rfPos = _rightFootPos;
+    }
+    this.storm.updateGodzillaWater(gz, lfPos, rfPos, dt, engine.audio);
+
+    // Update sky dome, branching lightning, mist, GPU 3-depth rain, puddles & spray pool
+    this.storm.update({
+      dt,
+      time: t,
+      weather: engine.weather,
+      camera: this.camera,
+      cameraMode: engine.cameraMode,
+      car,
+      carBraking,
+      gz,
+      gzWorldPos: _gzWorldPos,
+      gzMouthPos: _jawPos,
+      gzBreathImpactPos: _gzBreathImpactPos,
+      gzBreathActive: showBeam,
+      gzDorsalIntensity: gzDorsal,
+    });
 
     this.updatePools(engine, s, t);
     this.renderer.render(this.scene, this.camera);
@@ -990,6 +976,8 @@ export class GameRenderer3D {
         damageStage: car.damageStage,
         atomicGlow: engine.godzilla.action === 'FIRE_BREATH' ? 1 : atomicGlow * engine.godzilla.breathChargeProgress,
         lightningFlash,
+        rainIntensity: engine.weather.rainIntensity,
+        windStrength: engine.weather.windStrength,
         time: engine.weather.time,
       });
 
@@ -1156,6 +1144,7 @@ export class GameRenderer3D {
     this.disposed = true;
     if (this.gzMixer) this.gzMixer.stopAllAction();
     this.cockpit.dispose();
+    this.storm.dispose();
     this.mats.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement) {

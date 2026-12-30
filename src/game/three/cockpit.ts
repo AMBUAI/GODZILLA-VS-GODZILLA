@@ -13,6 +13,8 @@ export interface CockpitTelemetry {
   damageStage: number; // 0..3
   atomicGlow: number; // 0..1 blue glow from Godzilla breath
   lightningFlash: number; // 0..1 white-blue flash
+  rainIntensity?: number; // 0.5..1.0
+  windStrength?: number; // 0.25..1.0
   time: number;
 }
 
@@ -46,37 +48,7 @@ function makeLeatherTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function makeRainGlassTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 256;
-  const ctx = c.getContext('2d')!;
-  ctx.clearRect(0, 0, 512, 256);
-  for (let i = 0; i < 160; i++) {
-    const x = Math.random() * 512;
-    const y = Math.random() * 256;
-    const r = 1 + Math.random() * 2.4;
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r * 1.4);
-    g.addColorStop(0, 'rgba(200,232,255,0.28)');
-    g.addColorStop(1, 'rgba(180,220,255,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(x, y, r * 1.4, 0, Math.PI * 2);
-    ctx.fill();
-    // Tiny vertical streak
-    if (Math.random() < 0.35) {
-      ctx.strokeStyle = 'rgba(186,230,253,0.16)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + (Math.random() - 0.5) * 4, y + 12 + Math.random() * 26);
-      ctx.stroke();
-    }
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
+// Procedural windshield rain is rendered via custom GLSL shader in buildCockpitRig().
 
 function makeGtrHornTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -236,7 +208,6 @@ export function buildCockpitRig(): CockpitRig {
   root.visible = false;
 
   const leatherTex = makeLeatherTexture();
-  const rainTex = makeRainGlassTexture();
   const hornTex = makeGtrHornTexture();
   const radioTex = makeRadioTexture();
 
@@ -491,12 +462,126 @@ export function buildCockpitRig(): CockpitRig {
   mirrorGlass.position.set(-0.1, 0.34, -0.642);
   root.add(stem, mirrorFrame, mirrorGlass);
 
-  // Subtle windshield raindrop layer right behind wipers
-  const rainMat = new THREE.MeshBasicMaterial({
-    map: rainTex,
+  // Photorealistic GLSL windshield rain with clinging droplets, running rivulets & physical wiper clearing arcs!
+  const rainMat = new THREE.ShaderMaterial({
     transparent: true,
-    opacity: 0.42,
     depthWrite: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uWiperAngle: { value: 0 },
+      uSpeed: { value: 0 },
+      uRain: { value: 0.85 },
+      uWind: { value: 0.6 },
+      uAtomicGlow: { value: 0 },
+      uLightning: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vLocal;
+      void main() {
+        // Plane is 2.1 x 1.05 centered at (0, 0.1, -0.86)
+        vLocal = position.xy + vec2(0.0, 0.1);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      precision highp float;
+      varying vec2 vLocal;
+
+      uniform float uTime;
+      uniform float uWiperAngle;
+      uniform float uSpeed;
+      uniform float uRain;
+      uniform float uWind;
+      uniform float uAtomicGlow;
+      uniform float uLightning;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(234.34, 435.345));
+        p += dot(p, p + 34.23);
+        return fract(p.x * p.y);
+      }
+
+      // Single layer of sliding droplets + trailing wet rivulet
+      float dropLayer(vec2 uv, float t, float scale) {
+        vec2 aspect = vec2(scale * 1.9, scale);
+        vec2 gv = fract(uv * aspect) - 0.5;
+        vec2 id = floor(uv * aspect);
+        float n = hash21(id);
+        float tt = t * (0.65 + n * 0.65) + n * 6.2831;
+
+        // Lateral wind/speed sway as droplet glides down glass
+        float sway = sin(uv.y * 14.0 + n * 10.0) * 0.14;
+        float dropY = -0.35 + 0.7 * (1.0 - fract(tt * 0.22));
+        vec2 pos = vec2((n - 0.5) * 0.55 + sway, dropY);
+        vec2 d = gv - pos;
+        d.x *= 1.6;
+        float drop = smoothstep(0.16, 0.04, length(d));
+
+        // Thin trailing wet rivulet above the sliding bead
+        float trailMask = step(dropY, gv.y) * smoothstep(0.45, 0.0, gv.y - dropY);
+        float trail = smoothstep(0.075, 0.015, abs(d.x)) * trailMask * 0.55;
+        return max(drop, trail);
+      }
+
+      // Clinging static micro-beads that shimmer in headlights/lightning
+      float staticBeads(vec2 uv, float t) {
+        vec2 p = uv * vec2(44.0, 26.0);
+        vec2 gv = fract(p) - 0.5;
+        vec2 id = floor(p);
+        float n = hash21(id);
+        float pulse = fract(n * 7.3 + t * 0.08);
+        float r = mix(0.05, 0.18, smoothstep(0.0, 0.3, pulse));
+        vec2 offs = vec2(hash21(id + 1.7) - 0.5, hash21(id - 2.9) - 0.5) * 0.52;
+        return smoothstep(r, r * 0.25, length(gv - offs)) * step(0.42, n);
+      }
+
+      // Compute cleared factor (0 = freshly wiped, 1 = wet) for a single wiper pivot
+      float wiperWetness(vec2 p, vec2 pivot, float wAngle) {
+        vec2 rel = p - pivot;
+        float dist = length(rel);
+        // Blade arm covers ~0.07m to ~0.52m from pivot
+        if (dist < 0.07 || dist > 0.53) return 1.0;
+        float ang = atan(rel.y, rel.x); // 0 = right, PI/2 = up
+        float sweepMin = 0.02;
+        float sweepMax = 2.08;
+        if (ang < sweepMin - 0.05 || ang > sweepMax + 0.05) return 1.0;
+        float diff = abs(ang - wAngle);
+        // Smooth clear wake right behind the active wiper blade, slowly re-wetting
+        float bladeClear = 1.0 - smoothstep(0.04, 0.22, diff);
+        float zoneClear = 0.58 * smoothstep(sweepMin, sweepMin + 0.1, ang) * (1.0 - smoothstep(sweepMax - 0.1, sweepMax, ang));
+        return clamp(1.0 - max(bladeClear * 0.92, zoneClear * 0.55), 0.08, 1.0);
+      }
+
+      void main() {
+        vec2 p = vLocal;
+        float spd = clamp(uSpeed / 200.0, 0.0, 1.0);
+        // Wind pushes rain streaks subtly across the glass
+        vec2 uv = p + vec2(p.y * (0.12 + uWind * 0.18), 0.0);
+
+        float t = uTime * (1.0 + spd * 1.15);
+        float d1 = dropLayer(uv, t, 9.0);
+        float d2 = dropLayer(uv + vec2(0.37, 0.19), t * 1.32, 16.0) * 0.72;
+        float beads = staticBeads(uv, uTime) * 0.65;
+
+        // Wetness mask from both physical windshield wipers
+        float wL = wiperWetness(p, vec2(-0.52, -0.27), uWiperAngle);
+        float wR = wiperWetness(p, vec2(0.06, -0.27), uWiperAngle);
+        float wet = min(wL, wR);
+
+        float water = (max(max(d1, d2), beads)) * wet * (0.55 + 0.65 * uRain);
+        // Subtle condensation edge mist around outer windshield border
+        float edgeDist = max(abs(p.x) / 1.05, abs(p.y - 0.1) / 0.525);
+        float fogRim = smoothstep(0.66, 1.02, edgeDist) * 0.18 * (0.6 + 0.4 * uRain);
+
+        // Glass reflections react to Godzilla atomic blue light, lightning & headlights
+        vec3 baseCol = vec3(0.66, 0.80, 0.95) * (0.38 + uLightning * 0.95);
+        baseCol += vec3(0.14, 0.72, 1.0) * uAtomicGlow * 0.85;
+        baseCol += vec3(1.0, 0.94, 0.80) * smoothstep(0.15, -0.35, p.y) * 0.16;
+
+        float alpha = clamp(water * 0.52 + fogRim * (0.55 + 0.45 * wet), 0.0, 0.68);
+        gl_FragColor = vec4(baseCol, alpha);
+      }
+    `,
   });
   const rainPane = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 1.05), rainMat);
   rainPane.position.set(0, 0.1, -0.86);
@@ -593,8 +678,14 @@ export function buildCockpitRig(): CockpitRig {
     brakePedal.rotation.x = -s.brake * 0.35;
     throttlePedal.rotation.x = -s.throttle * 0.38;
 
-    // Rain scroll shimmer
-    rainTex.offset.y = (s.time * 0.45) % 1;
+    // Update GLSL windshield rain & physical wiper clearing uniforms
+    rainMat.uniforms.uTime.value = s.time;
+    rainMat.uniforms.uWiperAngle.value = s.wiperAngle;
+    rainMat.uniforms.uSpeed.value = s.speedKmh;
+    rainMat.uniforms.uRain.value = s.rainIntensity ?? 0.85;
+    rainMat.uniforms.uWind.value = s.windStrength ?? 0.6;
+    rainMat.uniforms.uAtomicGlow.value = s.atomicGlow;
+    rainMat.uniforms.uLightning.value = s.lightningFlash;
 
     // Dynamic cabin lighting from Godzilla atomic breath & lightning!
     const blueBoost = s.atomicGlow * 2.2;
@@ -619,7 +710,6 @@ export function buildCockpitRig(): CockpitRig {
 
   const dispose = () => {
     leatherTex.dispose();
-    rainTex.dispose();
     hornTex.dispose();
     radioTex.dispose();
     clusterTex.dispose();

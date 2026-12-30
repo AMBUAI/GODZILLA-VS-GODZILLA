@@ -625,19 +625,65 @@ export class GodzillaGameEngine {
   private updateWeather(dt: number): void {
     const w = this.weather;
     w.time += dt;
-    w.rainIntensity += (w.targetRain - w.rainIntensity) * dt * 0.25;
-    if (Math.random() < dt * 0.08) {
-      w.targetRain = 0.55 + Math.random() * 0.45;
+
+    // Varying midnight rainfall bursts & wind gusts
+    if (w.windStrength === undefined) {
+      w.windStrength = 0.42;
+      w.windTarget = 0.45;
+      w.windAngle = 0.38;
+      w.lightningDistance = 0.55;
+      w.lightningIntensity = 0.8;
+      w.lightningDirAngle = 0.7;
+      w.pendingThunderDist = 0.55;
+      w.pendingThunderStrength = 0.8;
+      w.strikeSubFlashes = 0;
+      w.strikeSubTimer = 0;
     }
 
-    w.lightningFlash = Math.max(0, w.lightningFlash - dt * 2.8);
-    if (w.lightningFlash <= 0.12) w.lightningBolt = null;
+    w.rainIntensity += (w.targetRain - w.rainIntensity) * dt * 0.22;
+    w.windStrength += ((w.windTarget ?? 0.45) - w.windStrength) * dt * 0.3;
+    w.windAngle = (w.windAngle ?? 0.38) + Math.sin(w.time * 0.14) * dt * 0.04;
+
+    if (Math.random() < dt * 0.11) {
+      // Occasional heavy downpour squalls mixed with steady midnight rain
+      const burst = Math.random() < 0.35;
+      w.targetRain = burst ? 0.88 + Math.random() * 0.12 : 0.6 + Math.random() * 0.28;
+      w.windTarget = burst ? 0.72 + Math.random() * 0.28 : 0.28 + Math.random() * 0.35;
+    }
+
+    // Irregular decay + double/triple lightning re-strikes
+    w.lightningFlash = Math.max(0, w.lightningFlash - dt * (2.6 + (w.lightningDistance ?? 0.5) * 1.4));
+    if ((w.strikeSubFlashes ?? 0) > 0) {
+      w.strikeSubTimer = (w.strikeSubTimer ?? 0) - dt;
+      if ((w.strikeSubTimer ?? 0) <= 0) {
+        w.strikeSubFlashes = (w.strikeSubFlashes ?? 1) - 1;
+        w.strikeSubTimer = 0.07 + Math.random() * 0.13;
+        w.lightningFlash = Math.max(w.lightningFlash, (w.lightningIntensity ?? 0.8) * (0.55 + Math.random() * 0.42));
+      }
+    }
+    if (w.lightningFlash <= 0.08 && (w.strikeSubFlashes ?? 0) <= 0) {
+      w.lightningBolt = null;
+    }
 
     w.lightningTimer -= dt;
     if (w.lightningTimer <= 0) {
-      w.lightningTimer = 7 + Math.random() * 11;
-      w.lightningFlash = 0.95;
-      w.thunderDelay = 0.35 + Math.random() * 0.7;
+      // Unpredictable realistic storm rhythm: occasional distant flickers, rarer close cracks
+      const isClose = Math.random() < 0.28;
+      const dist = isClose ? 0.1 + Math.random() * 0.26 : 0.42 + Math.random() * 0.52;
+      const strength = isClose ? 0.8 + Math.random() * 0.2 : 0.42 + Math.random() * 0.45;
+      w.lightningDistance = dist;
+      w.lightningIntensity = strength;
+      w.lightningDirAngle = (Math.random() - 0.5) * Math.PI * 1.85;
+      w.lightningTimer = isClose ? 10 + Math.random() * 14 : 6.5 + Math.random() * 13;
+      w.lightningFlash = strength * (1.0 - dist * 0.35);
+      w.strikeSubFlashes = Math.random() < 0.65 ? (Math.random() < 0.4 ? 2 : 1) : 0;
+      w.strikeSubTimer = 0.08 + Math.random() * 0.12;
+
+      // Speed-of-sound style realistic thunder delay
+      w.thunderDelay = 0.18 + dist * 2.15 + Math.random() * 0.35;
+      w.pendingThunderDist = dist;
+      w.pendingThunderStrength = strength;
+
       const bx = 0.12 + Math.random() * 0.76;
       const segs: Array<{ x: number; y: number }> = [{ x: bx, y: 0 }];
       let cx = bx;
@@ -652,7 +698,7 @@ export class GodzillaGameEngine {
       w.thunderDelay -= dt;
       if (w.thunderDelay <= 0) {
         w.thunderDelay = -1;
-        this.audio.playThunder();
+        this.audio.playThunder(w.pendingThunderStrength ?? 0.8, w.pendingThunderDist ?? 0.45);
       }
     }
   }

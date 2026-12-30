@@ -566,24 +566,74 @@ export class GameAudio {
     osc.stop(now + 0.32);
   }
 
-  public playThunder(): void {
+  public playThunder(intensity = 0.85, distance = 0.45): void {
     if (!this.ctx || !this.masterSfx || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
+    const dist = Math.max(0, Math.min(1, distance));
+    const gainScale = Math.max(0.18, intensity * (1.15 - dist * 0.65));
+
+    // Main rolling low-frequency thunder body
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     const f = this.ctx.createBiquadFilter();
     f.type = 'lowpass';
-    f.frequency.setValueAtTime(300, now);
-    f.frequency.exponentialRampToValueAtTime(55, now + 2.1);
+    const startHz = 420 - dist * 240;
+    const endHz = 52 - dist * 14;
+    const dur = 2.0 + dist * 2.2;
+    f.frequency.setValueAtTime(Math.max(120, startHz), now);
+    f.frequency.exponentialRampToValueAtTime(Math.max(32, endHz), now + dur * 0.9);
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.26, now + 0.12);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 2.4);
+    g.gain.linearRampToValueAtTime(0.3 * gainScale, now + 0.08 + dist * 0.25);
+    g.gain.exponentialRampToValueAtTime(0.08 * gainScale, now + dur * 0.48);
+    g.gain.linearRampToValueAtTime(0.14 * gainScale, now + dur * 0.62);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
     src.connect(f);
     f.connect(g);
     g.connect(this.masterSfx);
     src.start(now);
-    src.stop(now + 2.5);
+    src.stop(now + dur + 0.12);
+
+    // Close strikes add a sharp crisp electrical crack!
+    if (dist < 0.42) {
+      const crack = this.ctx.createBufferSource();
+      crack.buffer = this.noiseBuffer;
+      const cf = this.ctx.createBiquadFilter();
+      cf.type = 'bandpass';
+      cf.frequency.setValueAtTime(1400, now);
+      cf.frequency.exponentialRampToValueAtTime(280, now + 0.28);
+      cf.Q.value = 0.7;
+      const cg = this.ctx.createGain();
+      cg.gain.setValueAtTime(0.24 * (1 - dist / 0.42) * intensity, now);
+      cg.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+      crack.connect(cf);
+      cf.connect(cg);
+      cg.connect(this.masterSfx);
+      crack.start(now);
+      crack.stop(now + 0.36);
+    }
+  }
+
+  public playWaterSplash(intensity = 0.5, deep = false): void {
+    if (!this.ctx || !this.masterSfx || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const amp = Math.max(0.04, Math.min(1, intensity));
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const f = this.ctx.createBiquadFilter();
+    f.type = deep ? 'lowpass' : 'bandpass';
+    f.frequency.setValueAtTime(deep ? 680 : 1250, now);
+    f.frequency.exponentialRampToValueAtTime(deep ? 160 : 420, now + (deep ? 0.55 : 0.26));
+    f.Q.value = deep ? 0.9 : 0.65;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime((deep ? 0.26 : 0.14) * amp, now + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.001, now + (deep ? 0.62 : 0.32));
+    src.connect(f);
+    f.connect(g);
+    g.connect(this.masterSfx);
+    src.start(now);
+    src.stop(now + (deep ? 0.65 : 0.35));
   }
 
   public playPhoneRing(): void {
