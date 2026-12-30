@@ -699,24 +699,24 @@ export function buildPropModel(p: AirportProp, mats: GameMaterialLibrary): THREE
   const g = new THREE.Group();
   switch (p.kind) {
     case 'FUEL_TRUCK': {
-      const cab = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.1, 2.1), mats.jetWhite);
-      cab.position.set(2.2, 1.35, 0);
-      const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 4.6, 12), mats.propYellow);
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.8, 3.2), mats.jetWhite);
+      cab.position.set(4.1, 1.85, 0);
+      const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.65, 7.6, 12), mats.propYellow);
       tank.rotation.z = Math.PI / 2;
-      tank.position.set(-1.3, 1.55, 0);
-      const chassis = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.55, 2.0), mats.steelDark);
-      chassis.position.set(0.2, 0.55, 0);
+      tank.position.set(-1.7, 2.15, 0);
+      const chassis = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.75, 3.1), mats.steelDark);
+      chassis.position.set(0, 0.75, 0);
       cab.castShadow = true;
       tank.castShadow = true;
       g.add(cab, tank, chassis);
       break;
     }
     case 'BUS': {
-      const body = new THREE.Mesh(new THREE.BoxGeometry(9.2, 2.7, 2.55), mats.propBlue);
-      body.position.y = 1.75;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(12.2, 3.2, 2.8), mats.propBlue);
+      body.position.y = 2.05;
       body.castShadow = true;
-      const win = new THREE.Mesh(new THREE.BoxGeometry(8.6, 1.0, 2.62), mats.towerGlass);
-      win.position.y = 2.0;
+      const win = new THREE.Mesh(new THREE.BoxGeometry(11.4, 1.15, 2.86), mats.towerGlass);
+      win.position.y = 2.35;
       g.add(body, win);
       break;
     }
@@ -730,11 +730,28 @@ export function buildPropModel(p: AirportProp, mats: GameMaterialLibrary): THREE
       g.add(bed, bag1, bag2);
       break;
     }
-    case 'TOWER_VAN': {
-      const body = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.85, 1.95), mats.jetWhite);
-      body.position.y = 1.15;
-      const beacon = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.25, 0.9), mats.propOrange);
-      beacon.position.y = 2.2;
+    case 'TOWER_VAN':
+    case 'POLICE_VAN':
+    case 'FIRE_VAN':
+    case 'MAIL_VAN':
+    case 'TRANSPORT_VAN': {
+      const vanLen = p.kind === 'TRANSPORT_VAN' ? 7.0 : 6.4;
+      const vanMat =
+        p.kind === 'FIRE_VAN'
+          ? mats.propOrange
+          : p.kind === 'POLICE_VAN'
+            ? mats.propBlue
+            : p.kind === 'MAIL_VAN'
+              ? mats.propYellow
+              : mats.jetWhite;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(vanLen, 2.45, 2.5), vanMat);
+      body.position.y = 1.5;
+      body.castShadow = true;
+      const beacon = new THREE.Mesh(
+        new THREE.BoxGeometry(0.55, 0.28, 1.05),
+        p.kind === 'POLICE_VAN' ? mats.propBlue : mats.propOrange
+      );
+      beacon.position.y = 2.86;
       g.add(body, beacon);
       break;
     }

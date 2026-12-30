@@ -99,17 +99,17 @@ export function createAirportWorld(): AirportWorld {
 
   // 1:1 Human-Scale Extracted GLB Aircraft Fleet parked neatly on the open plazas
   const aircraft: AirportAircraft[] = [
-    // Real Boeing 747s (from beaver_assets.glb, scaled to ~52m wingspan!)
-    { id: 'jet-passenger-1', kind: 'PASSENGER_JET', x: 10840, y: 9640, angle: -0.05, w: 520, h: 420, hp: 280, maxHp: 280, destroyed: false, burning: 0 },
-    { id: 'jet-passenger-2', kind: 'PASSENGER_JET', x: 10880, y: 1780, angle: 0.08, w: 520, h: 420, hp: 280, maxHp: 280, destroyed: false, burning: 0 },
+    // Real Boeing 747s (from beaver_assets.glb, scaled to ~68m)
+    { id: 'jet-passenger-1', kind: 'PASSENGER_JET', x: 10840, y: 9640, angle: -0.05, w: 680, h: 580, hp: 320, maxHp: 320, destroyed: false, burning: 0 },
+    { id: 'jet-passenger-2', kind: 'PASSENGER_JET', x: 10880, y: 1780, angle: 0.08, w: 680, h: 580, hp: 320, maxHp: 320, destroyed: false, burning: 0 },
 
-    // Real Learjets (from beaver_assets.glb, ~16.5m)
-    { id: 'jet-private-1', kind: 'PRIVATE_JET_1', x: 12060, y: 9380, angle: -0.35, w: 165, h: 130, hp: 130, maxHp: 130, destroyed: false, burning: 0 },
-    { id: 'jet-private-2', kind: 'PRIVATE_JET_2', x: 12060, y: 9920, angle: 0.28, w: 165, h: 130, hp: 130, maxHp: 130, destroyed: false, burning: 0 },
+    // Real Learjets (from beaver_assets.glb, ~19.5m)
+    { id: 'jet-private-1', kind: 'PRIVATE_JET_1', x: 12060, y: 9380, angle: -0.35, w: 195, h: 155, hp: 140, maxHp: 140, destroyed: false, burning: 0 },
+    { id: 'jet-private-2', kind: 'PRIVATE_JET_2', x: 12060, y: 9920, angle: 0.28, w: 195, h: 155, hp: 140, maxHp: 140, destroyed: false, burning: 0 },
 
-    // Real Helicopters (from beaver_assets.glb, ~14m)
-    { id: 'heli-1', kind: 'HELICOPTER', x: 12220, y: 7420, angle: -0.5, w: 140, h: 140, hp: 110, maxHp: 110, destroyed: false, burning: 0 },
-    { id: 'heli-2', kind: 'HELICOPTER', x: 13220, y: 7420, angle: 2.6, w: 140, h: 140, hp: 110, maxHp: 110, destroyed: false, burning: 0 },
+    // Real Helicopters (from beaver_assets.glb, ~16m)
+    { id: 'heli-1', kind: 'HELICOPTER', x: 12220, y: 7420, angle: -0.5, w: 160, h: 160, hp: 120, maxHp: 120, destroyed: false, burning: 0 },
+    { id: 'heli-2', kind: 'HELICOPTER', x: 13220, y: 7420, angle: 2.6, w: 160, h: 160, hp: 120, maxHp: 120, destroyed: false, burning: 0 },
 
     // Real Cessna Fleet (from compressed cesna_airplane.glb, 11.8m)
     { id: 'cessna-1', kind: 'CESSNA', x: 9920, y: 9520, angle: 0.16, w: 120, h: 118, hp: 90, maxHp: 90, destroyed: false, burning: 0 },
@@ -119,8 +119,8 @@ export function createAirportWorld(): AirportWorld {
 
   // Ground support props lining the connector boulevard at true human scale
   const props: AirportProp[] = [
-    { id: 'st-1', kind: 'STAIRS', x: 10840, y: 9360, angle: Math.PI / 2, radius: 22, hp: 40, maxHp: 40, destroyed: false },
-    { id: 'st-2', kind: 'STAIRS', x: 10880, y: 2060, angle: -Math.PI / 2, radius: 22, hp: 40, maxHp: 40, destroyed: false },
+    { id: 'st-1', kind: 'STAIRS', x: 10840, y: 9280, angle: Math.PI / 2, radius: 22, hp: 40, maxHp: 40, destroyed: false },
+    { id: 'st-2', kind: 'STAIRS', x: 10880, y: 2140, angle: -Math.PI / 2, radius: 22, hp: 40, maxHp: 40, destroyed: false },
 
     { id: 'rad-1', kind: 'RADAR', x: 12320, y: 2600, angle: 0, radius: 28, hp: 90, maxHp: 90, destroyed: false },
     { id: 'rad-2', kind: 'RADAR', x: 13120, y: 2600, angle: 0.6, radius: 28, hp: 90, maxHp: 90, destroyed: false },
@@ -132,11 +132,21 @@ export function createAirportWorld(): AirportWorld {
     { id: 'gate-1', kind: 'GATE', x: 12360, y: 8080, angle: Math.PI / 2, radius: 26, hp: 40, maxHp: 40, destroyed: false },
     { id: 'gate-2', kind: 'GATE', x: 13080, y: 8080, angle: -Math.PI / 2, radius: 26, hp: 40, maxHp: 40, destroyed: false },
 
-    { id: 'ft-1', kind: 'FUEL_TRUCK', x: 12260, y: 6580, angle: 0.15, radius: 28, hp: 40, maxHp: 40, destroyed: false },
-    { id: 'ft-2', kind: 'FUEL_TRUCK', x: 13180, y: 6560, angle: -0.2, radius: 28, hp: 40, maxHp: 40, destroyed: false },
-    { id: 'ft-3', kind: 'FUEL_TRUCK', x: 12260, y: 5080, angle: 0.1, radius: 28, hp: 40, maxHp: 40, destroyed: false },
-    { id: 'bus-1', kind: 'BUS', x: 12220, y: 8920, angle: Math.PI / 2, radius: 34, hp: 50, maxHp: 50, destroyed: false },
-    { id: 'tv-1', kind: 'TOWER_VAN', x: 13180, y: 7020, angle: 0.2, radius: 24, hp: 30, maxHp: 30, destroyed: false },
+    { id: 'ft-1', kind: 'FUEL_TRUCK', x: 12260, y: 6580, angle: 0.15, radius: 54, hp: 45, maxHp: 45, destroyed: false },
+    { id: 'ft-2', kind: 'FUEL_TRUCK', x: 13180, y: 6560, angle: -0.2, radius: 54, hp: 45, maxHp: 45, destroyed: false },
+    { id: 'ft-3', kind: 'FUEL_TRUCK', x: 12260, y: 5080, angle: 0.1, radius: 54, hp: 45, maxHp: 45, destroyed: false },
+    { id: 'bus-1', kind: 'BUS', x: 12220, y: 8920, angle: Math.PI / 2, radius: 48, hp: 55, maxHp: 55, destroyed: false },
+    { id: 'tv-1', kind: 'TOWER_VAN', x: 13180, y: 7020, angle: 0.2, radius: 32, hp: 35, maxHp: 35, destroyed: false },
+
+    // Extracted Service Vans (van_services_pack.glb — Police, Fire, Mail, Transport)
+    { id: 'pol-1', kind: 'POLICE_VAN', x: 12340, y: 7260, angle: Math.PI / 2, radius: 32, hp: 38, maxHp: 38, destroyed: false },
+    { id: 'fire-1', kind: 'FIRE_VAN', x: 13140, y: 5140, angle: -Math.PI / 2, radius: 32, hp: 42, maxHp: 42, destroyed: false },
+    { id: 'mail-1', kind: 'MAIL_VAN', x: 12320, y: 4720, angle: Math.PI / 2, radius: 32, hp: 35, maxHp: 35, destroyed: false },
+    { id: 'trans-1', kind: 'TRANSPORT_VAN', x: 13140, y: 4720, angle: -Math.PI / 2, radius: 35, hp: 40, maxHp: 40, destroyed: false },
+    { id: 'pol-2', kind: 'POLICE_VAN', x: 10340, y: 9240, angle: 0.12, radius: 32, hp: 38, maxHp: 38, destroyed: false },
+    { id: 'fire-2', kind: 'FIRE_VAN', x: 11420, y: 9380, angle: -0.18, radius: 32, hp: 42, maxHp: 42, destroyed: false },
+    { id: 'mail-2', kind: 'MAIL_VAN', x: 10360, y: 2240, angle: -0.1, radius: 32, hp: 35, maxHp: 35, destroyed: false },
+    { id: 'trans-2', kind: 'TRANSPORT_VAN', x: 11440, y: 2120, angle: 0.22, radius: 35, hp: 40, maxHp: 40, destroyed: false },
 
     { id: 'ad-1', kind: 'ADBOARD', x: 12340, y: 6960, angle: Math.PI / 2, radius: 22, hp: 35, maxHp: 35, destroyed: false },
     { id: 'ad-2', kind: 'ADBOARD', x: 13100, y: 6960, angle: -Math.PI / 2, radius: 22, hp: 35, maxHp: 35, destroyed: false },
@@ -224,12 +234,12 @@ export function getAircraftLocalBoxes(ac: AirportAircraft): LocalBox[] {
     ];
   }
   if (ac.kind === 'HELICOPTER') {
-    return [{ cx: 0, cy: 0, hw: 54, hh: 42 }];
+    return [{ cx: 0, cy: 0, hw: 62, hh: 48 }];
   }
   if (ac.kind === 'PRIVATE_JET_1' || ac.kind === 'PRIVATE_JET_2') {
     return [
-      { cx: -2, cy: 0, hw: 80, hh: 18 },
-      { cx: 2, cy: 0, hw: 16, hh: 65 },
+      { cx: -2, cy: 0, hw: 95, hh: 21 },
+      { cx: 2, cy: 0, hw: 19, hh: 77 },
     ];
   }
   if (ac.kind === 'CARGO_PLANE') {
@@ -238,10 +248,10 @@ export function getAircraftLocalBoxes(ac: AirportAircraft): LocalBox[] {
       { cx: 15, cy: 0, hw: 24, hh: 120 },
     ];
   }
-  // Real 1:1 scale Boeing 747 (~52m span)
+  // Real 1:1 scale Boeing 747 (~68m)
   return [
-    { cx: -2, cy: 0, hw: 240, hh: 36 },
-    { cx: 6, cy: 0, hw: 42, hh: 210 },
+    { cx: -3, cy: 0, hw: 315, hh: 47 },
+    { cx: 8, cy: 0, hw: 55, hh: 275 },
   ];
 }
 

@@ -1717,13 +1717,18 @@ export class GodzillaGameEngine {
       const checker = (px: number, py: number): PushOutResult => {
         switch (p.kind) {
           case 'BUS':
-            return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 0, 0, 46, 13);
+            return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 0, 0, 61, 14);
           case 'FUEL_TRUCK':
-            return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 0, 0, 37, 11);
+            return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 0, 0, 64, 18);
           case 'CONTAINER':
             return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 0, 0, 31, 13);
           case 'TOWER_VAN':
-            return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 0, 0, 22, 10);
+          case 'POLICE_VAN':
+          case 'FIRE_VAN':
+          case 'MAIL_VAN':
+            return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 0, 0, 32, 13);
+          case 'TRANSPORT_VAN':
+            return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 0, 0, 35, 13);
           case 'BAGGAGE_CART':
             return pushCircleOutOBB(px, py, bumperR, p.x, p.y, p.angle, 0, 0, 16, 9);
           case 'BARRIER':
@@ -2527,7 +2532,7 @@ export class GodzillaGameEngine {
           // Aircraft take heavy blue-fire beam damage
           for (const ac of this.world.aircraft) {
             if (ac.destroyed) continue;
-            const acR = ac.kind === 'PASSENGER_JET' ? 58 : 38;
+            const acR = ac.kind === 'PASSENGER_JET' ? 76 : ac.kind === 'PRIVATE_JET_1' || ac.kind === 'PRIVATE_JET_2' ? 46 : 40;
             if (Math.hypot(sx - ac.x, sy - ac.y) < acR) {
               ac.hp -= 160 * dt;
               ac.burning = 1;

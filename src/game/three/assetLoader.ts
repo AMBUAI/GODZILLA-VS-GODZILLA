@@ -94,6 +94,8 @@ export interface GameAssetBundle {
   roundShapeRampTemplate: THREE.Group;
   tonyHawksLoopTemplate: THREE.Group;
   fuelTruckTemplate: THREE.Group;
+  vanServicesTemplate: THREE.Group;
+  airportTowerTemplate: THREE.Group;
 }
 
 const MODEL_PATHS = {
@@ -114,6 +116,8 @@ const MODEL_PATHS = {
   roundShapeRamp: '/models/round_shape_ramp_racing_ramp.glb',
   tonyHawksLoop: '/models/tony_hawks_loop_ramp_low_poly_game_asset.glb',
   fuelTruck: '/models/airport_fuel_truck.glb',
+  vanServices: '/models/van_services_pack.glb',
+  airportTower: '/models/airport_tower.glb',
 } as const;
 
 let cachedBundlePromise: Promise<GameAssetBundle> | null = null;
@@ -166,15 +170,17 @@ export function loadGameAssets(
     roundShapeRamp: 0,
     tonyHawksLoop: 0,
     fuelTruck: 0,
+    vanServices: 0,
+    airportTower: 0,
   };
   const weights: Record<string, number> = {
     r32: 0.08,
     minigun: 0.06,
-    godzilla: 0.15,
+    godzilla: 0.14,
     driver: 0.06,
     landmine: 0.02,
     roofGun: 0.02,
-    intlAirport: 0.23,
+    intlAirport: 0.22,
     beaverAirport: 0.07,
     beaverAssets: 0.04,
     cessna: 0.03,
@@ -184,7 +190,9 @@ export function loadGameAssets(
     circleRamp: 0.02,
     roundShapeRamp: 0.03,
     tonyHawksLoop: 0.04,
-    fuelTruck: 0.04,
+    fuelTruck: 0.03,
+    vanServices: 0.03,
+    airportTower: 0.03,
   };
 
   const emit = (label: string) => {
@@ -225,12 +233,14 @@ export function loadGameAssets(
     loadOne('roundShapeRamp', 'LOADING ROUND LOOP RAMPS'),
     loadOne('tonyHawksLoop', 'LOADING MEGA LOOP RAMPS'),
     loadOne('fuelTruck', 'LOADING FUEL TRUCKS'),
+    loadOne('vanServices', 'LOADING SERVICE VANS'),
+    loadOne('airportTower', 'LOADING AIRPORT TOWER'),
   ])
     .then(([
       r32, minigun, godzilla, driver, landmine, roofGun,
       intlAirport, beaverAirport, beaverAssets, cessna, heroMountain,
       asphalt8Ramps, carRacingRamp, circleRamp, roundShapeRamp, tonyHawksLoop,
-      fuelTruck,
+      fuelTruck, vanServices, airportTower,
     ]) => {
       onProgress?.(100, 'READY');
       return {
@@ -252,6 +262,8 @@ export function loadGameAssets(
         roundShapeRampTemplate: roundShapeRamp.scene,
         tonyHawksLoopTemplate: tonyHawksLoop.scene,
         fuelTruckTemplate: fuelTruck.scene,
+        vanServicesTemplate: vanServices.scene,
+        airportTowerTemplate: airportTower.scene,
       };
     })
     .catch((err) => {
@@ -1213,11 +1225,327 @@ export function instantiateFuelTruck(template: THREE.Group): THREE.Group {
   box.getSize(size);
   box.getCenter(center);
 
-  const targetLen = 7.4;
+  // Real airport Jet-A fuel tanker scale relative to 4.6m R32 & 48m Godzilla (~12.8m L × 3.6m W × 3.25m H)
+  const targetLen = 12.8;
   const scale = targetLen / Math.max(0.01, size.x);
   clone.scale.multiplyScalar(scale);
   clone.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
   return pivot;
+}
+
+/**
+ * Instantiates the compressed airport_tower.glb (full-res 2K facade textures, PBR materials,
+ * ultra-high-poly hidden chairs/monitors stripped) normalized to targetHeight meters,
+ * base flush at y = 0, with reflective tinted control-cab glass and a top red aviation beacon.
+ */
+export function instantiateAirportTower(
+  template: THREE.Group,
+  targetHeight = 58
+): { group: THREE.Group; beacon: THREE.Mesh; size: THREE.Vector3 } {
+  const clone = template.clone(true);
+  clone.traverse((child) => {
+    if (!(child as THREE.Mesh).isMesh) return;
+    const mesh = child as THREE.Mesh;
+    if (!mesh.geometry.attributes.normal) {
+      mesh.geometry.computeVertexNormals();
+    }
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const tuned = mats.map((orig) => {
+      if (!orig) return orig;
+      const src = orig as THREE.MeshStandardMaterial;
+      const name = (src.name || '').toLowerCase();
+      const isGlass =
+        src.transparent ||
+        name.includes('01_-_default') ||
+        name.includes('14_-_default') ||
+        mesh.name.toLowerCase().includes('glass');
+      const isScreen = name.includes('material_35');
+      const isAntenna = name.includes('anten');
+
+      if (isGlass) {
+        mesh.castShadow = false;
+        return new THREE.MeshStandardMaterial({
+          name: src.name || 'tower_cab_glass',
+          color: new THREE.Color(0x1f4f80),
+          emissive: new THREE.Color(0x38bdf8),
+          emissiveIntensity: 0.28,
+          roughness: 0.14,
+          metalness: 0.35,
+          transparent: true,
+          opacity: 0.72,
+          side: THREE.DoubleSide,
+          envMapIntensity: 1.25,
+        });
+      }
+      if (isScreen) {
+        return new THREE.MeshStandardMaterial({
+          name: src.name || 'tower_screen',
+          color: new THREE.Color(0x38bdf8),
+          emissive: new THREE.Color(0x0ea5e9),
+          emissiveIntensity: 0.85,
+          roughness: 0.25,
+          metalness: 0.15,
+          side: THREE.DoubleSide,
+        });
+      }
+
+      const m = new THREE.MeshStandardMaterial({
+        name: src.name || 'tower_mat',
+        color: src.color ? src.color.clone() : new THREE.Color(0xdbe3ec),
+        map: src.map || null,
+        roughness: isAntenna ? 0.38 : src.roughness ?? 0.68,
+        metalness: isAntenna ? 0.72 : src.metalness ?? 0.15,
+        envMapIntensity: 0.8,
+        side: THREE.DoubleSide,
+      });
+      return m;
+    });
+    mesh.material = Array.isArray(mesh.material) ? tuned : tuned[0];
+  });
+
+  const pivot = new THREE.Group();
+  pivot.name = 'hero_airport_tower';
+  pivot.add(clone);
+  pivot.updateMatrixWorld(true);
+
+  const box = new THREE.Box3().setFromObject(pivot);
+  const rawSize = new THREE.Vector3();
+  const rawCenter = new THREE.Vector3();
+  box.getSize(rawSize);
+  box.getCenter(rawCenter);
+
+  const scale = targetHeight / Math.max(0.01, rawSize.y);
+  clone.scale.multiplyScalar(scale);
+  clone.position.set(-rawCenter.x * scale, -box.min.y * scale, -rawCenter.z * scale);
+  pivot.updateMatrixWorld(true);
+
+  // Measure final scaled size so callers can check exact footprint in meters
+  const finalBox = new THREE.Box3().setFromObject(pivot);
+  const finalSize = new THREE.Vector3();
+  finalBox.getSize(finalSize);
+
+  // Add blinking red aviation obstruction beacon atop the tallest spire
+  const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff2b2b });
+  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.65, 10, 10), beaconMat);
+  beacon.position.set(0, finalBox.max.y + 0.35, 0);
+  pivot.add(beacon);
+
+  return { group: pivot, beacon, size: finalSize };
+}
+
+export type ServiceVanKind = 'police' | 'mail' | 'fire' | 'transport';
+
+interface VanBakedPart {
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+}
+
+export type ServiceVanCatalog = Map<ServiceVanKind, { parts: VanBakedPart[]; size: THREE.Vector3 }>;
+
+/**
+ * Extracts all 4 distinct vehicles from van_services_pack.glb (Police, Mail, Fire, Transport),
+ * baking transforms to Float32 buffers, dropping flat Shadow decals, auto-aligning headlights
+ * toward +X, tuning stormy-night PBR lights/glass, and seating wheels flush at y = 0.
+ */
+export function extractVanServiceCatalog(template: THREE.Group): ServiceVanCatalog {
+  template.updateMatrixWorld(true);
+  const catalog: ServiceVanCatalog = new Map();
+
+  const specs: Array<{ kind: ServiceVanKind; match: RegExp }> = [
+    { kind: 'police', match: /^(CarBodyPolice|SteeringWheel|WheelRL|WheelRL\.001|WheelRL\.002|WheelRL\.003)(_|$)/i },
+    { kind: 'mail', match: /^(CarBodyMailVan|SteeringWheel\.001|WheelRL\.004|WheelRL\.005|WheelRL\.006|WheelRL\.007)(_|$)/i },
+    { kind: 'fire', match: /^(CarBodyFireVan|SteeringWheel\.002|WheelRL\.008|WheelRL\.009|WheelRL\.010|WheelRL\.011)(_|$)/i },
+    { kind: 'transport', match: /^(CarBodyMailVan\.001|SteeringWheel\.003|WheelRL\.012|WheelRL\.013|WheelRL\.014|WheelRL\.015)(_|$)/i },
+  ];
+
+  // Match exact parent group names (avoid CarBodyMailVan matching CarBodyMailVan.001!)
+  const findVanKind = (mesh: THREE.Mesh): ServiceVanKind | null => {
+    const pName = mesh.parent?.name || '';
+    if (pName === 'CarBodyPolice' || pName === 'SteeringWheel' || /^WheelRL(\.00[1-3])?$/.test(pName)) return 'police';
+    if (pName === 'CarBodyMailVan' || pName === 'SteeringWheel.001' || /^WheelRL\.00[4-7]$/.test(pName)) return 'mail';
+    if (pName === 'CarBodyFireVan' || pName === 'SteeringWheel.002' || /^WheelRL\.0(0[89]|1[01])$/.test(pName)) return 'fire';
+    if (pName === 'CarBodyMailVan.001' || pName === 'SteeringWheel.003' || /^WheelRL\.01[2-5]$/.test(pName)) return 'transport';
+    void specs;
+    return null;
+  };
+
+  const buckets = new Map<ServiceVanKind, Array<{ mesh: THREE.Mesh; matName: string }>>();
+  template.traverse((child) => {
+    if (!(child as THREE.Mesh).isMesh) return;
+    const mesh = child as THREE.Mesh;
+    const kind = findVanKind(mesh);
+    if (!kind) return;
+    const origMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+    let list = buckets.get(kind);
+    if (!list) {
+      list = [];
+      buckets.set(kind, list);
+    }
+    list.push({ mesh, matName: `${origMat?.name || ''} ${mesh.name}`.toLowerCase() });
+  });
+
+  const tmpV = new THREE.Vector3();
+  const makeStyledMat = (orig: THREE.MeshStandardMaterial): THREE.Material => {
+    const mn = (orig?.name || '').toLowerCase();
+    const m = orig.clone();
+    m.side = THREE.DoubleSide;
+    if (mn === 'glass') {
+      return new THREE.MeshPhysicalMaterial({
+        name: 'van_glass',
+        color: new THREE.Color(0x0c1a2e),
+        metalness: 0.25,
+        roughness: 0.08,
+        clearcoat: 1.0,
+        transparent: true,
+        opacity: 0.62,
+        side: THREE.DoubleSide,
+      });
+    }
+    if (mn === 'lightw') {
+      m.emissive.setHex(0xeaf4ff);
+      m.emissiveIntensity = 1.6;
+      m.roughness = 0.2;
+    } else if (mn === 'lightr') {
+      m.emissive.setHex(0xff2424);
+      m.emissiveIntensity = 1.5;
+      m.roughness = 0.2;
+    } else if (mn === 'lightb') {
+      m.emissive.setHex(0x2563eb);
+      m.emissiveIntensity = 2.0;
+      m.roughness = 0.15;
+    } else if (mn === 'lighto') {
+      m.emissive.setHex(0xf59e0b);
+      m.emissiveIntensity = 1.3;
+      m.roughness = 0.2;
+    } else if (mn.includes('paint')) {
+      m.roughness = 0.34;
+      m.metalness = 0.25;
+      m.envMapIntensity = 1.15;
+    } else if (mn === 'rubber') {
+      m.roughness = 0.88;
+      m.metalness = 0.05;
+    } else if (mn === 'rim') {
+      m.roughness = 0.25;
+      m.metalness = 0.8;
+    }
+    return m;
+  };
+
+  for (const [kind, entries] of buckets.entries()) {
+    const rawParts: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material; isTail: boolean; isHead: boolean }> = [];
+    const box = new THREE.Box3();
+    let headSum = new THREE.Vector3();
+    let headN = 0;
+    let tailSum = new THREE.Vector3();
+    let tailN = 0;
+
+    for (const { mesh, matName } of entries) {
+      const srcPos = mesh.geometry.attributes.position;
+      if (!srcPos) continue;
+      const srcUv = mesh.geometry.attributes.uv;
+      const vCount = srcPos.count;
+      const fPos = new Float32Array(vCount * 3);
+      for (let i = 0; i < vCount; i++) {
+        tmpV.set(srcPos.getX(i), srcPos.getY(i), srcPos.getZ(i)).applyMatrix4(mesh.matrixWorld);
+        fPos[i * 3] = tmpV.x;
+        fPos[i * 3 + 1] = tmpV.y;
+        fPos[i * 3 + 2] = tmpV.z;
+        box.expandByPoint(tmpV);
+        if (matName.includes('lightr')) {
+          tailSum.add(tmpV);
+          tailN++;
+        } else if (matName.includes('lightw')) {
+          headSum.add(tmpV);
+          headN++;
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(fPos, 3));
+      if (srcUv) {
+        const fUv = new Float32Array(vCount * 2);
+        for (let i = 0; i < vCount; i++) {
+          fUv[i * 2] = srcUv.getX(i);
+          fUv[i * 2 + 1] = srcUv.getY(i);
+        }
+        g.setAttribute('uv', new THREE.Float32BufferAttribute(fUv, 2));
+      }
+      if (mesh.geometry.index) {
+        const idx = new Uint32Array(mesh.geometry.index.count);
+        for (let i = 0; i < mesh.geometry.index.count; i++) idx[i] = mesh.geometry.index.getX(i);
+        g.setIndex(new THREE.BufferAttribute(idx, 1));
+      }
+      g.computeVertexNormals();
+      const origMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+      rawParts.push({
+        geo: g,
+        mat: makeStyledMat(origMat),
+        isTail: matName.includes('lightr'),
+        isHead: matName.includes('lightw'),
+      });
+    }
+
+    if (rawParts.length === 0 || box.isEmpty()) continue;
+
+    // Auto-orient van so its front (away from taillights / toward headlights) faces +X!
+    const center = new THREE.Vector3();
+    box.getCenter(center);
+    let rotY = 0;
+    if (tailN > 0 && headN > 0) {
+      tailSum.divideScalar(tailN);
+      headSum.divideScalar(headN);
+      const fwdX = headSum.x - tailSum.x;
+      const fwdZ = headSum.z - tailSum.z;
+      rotY = Math.atan2(fwdZ, fwdX); // rotating by +rotY in Three.js Y-up maps +Z -> +X correctly via negative yaw
+    }
+    const rawSize = new THREE.Vector3();
+    box.getSize(rawSize);
+    if (rotY === 0 && rawSize.z > rawSize.x) {
+      rotY = Math.PI / 2;
+    }
+
+    const fixM = new THREE.Matrix4()
+      .makeRotationY(rotY)
+      .multiply(new THREE.Matrix4().makeTranslation(-center.x, -box.min.y, -center.z));
+
+    const finalBox = new THREE.Box3();
+    const parts: VanBakedPart[] = rawParts.map((rp) => {
+      rp.geo.applyMatrix4(fixM);
+      rp.geo.computeBoundingBox();
+      rp.geo.computeBoundingSphere();
+      if (rp.geo.boundingBox) finalBox.union(rp.geo.boundingBox);
+      return { geometry: rp.geo, material: rp.mat };
+    });
+    const finalSize = new THREE.Vector3();
+    finalBox.getSize(finalSize);
+    catalog.set(kind, { parts, size: finalSize });
+  }
+
+  return catalog;
+}
+
+/**
+ * Instantiates one extracted service van scaled cleanly to targetLen (front +X, tires flush y = 0).
+ */
+export function instantiateServiceVan(
+  catalog: ServiceVanCatalog,
+  kind: ServiceVanKind,
+  targetLen = 6.4
+): THREE.Group | null {
+  const entry = catalog.get(kind);
+  if (!entry) return null;
+  const g = new THREE.Group();
+  const s = targetLen / Math.max(0.01, Math.max(entry.size.x, entry.size.z));
+  for (const part of entry.parts) {
+    const m = new THREE.Mesh(part.geometry, part.material);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    g.add(m);
+  }
+  g.scale.setScalar(s);
+  return g;
 }
 
 export interface HeroMountainPart {

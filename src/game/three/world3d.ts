@@ -18,12 +18,15 @@ import {
   extractAsphalt8RampPrototypes,
   extractHeroMountainPart,
   extractRampPrototype,
+  extractVanServiceCatalog,
+  instantiateAirportTower,
   instantiateBeaverAirport,
   instantiateBeaverAsset,
   instantiateCessna,
   instantiateFuelTruck,
   instantiateInternationalAirport,
   instantiateRampPrototype,
+  instantiateServiceVan,
   type NormalizedRampPrototype,
 } from './assetLoader';
 import type { GameMaterialLibrary } from './materials';
@@ -43,6 +46,8 @@ export interface WorldExtraAssets {
   roundShapeRampTemplate?: THREE.Group;
   tonyHawksLoopTemplate?: THREE.Group;
   fuelTruckTemplate?: THREE.Group;
+  vanServicesTemplate?: THREE.Group;
+  airportTowerTemplate?: THREE.Group;
 }
 
 export interface World3DRig {
@@ -859,6 +864,9 @@ export function buildWorld3D(
   const beaverCatalog = extraAssets?.beaverAssetsTemplate
     ? buildBeaverAssetCatalog(extraAssets.beaverAssetsTemplate)
     : null;
+  const vanCatalog = extraAssets?.vanServicesTemplate
+    ? extractVanServiceCatalog(extraAssets.vanServicesTemplate)
+    : null;
 
   // === INTEGRATED 1:1 HUMAN-SCALE DUAL-AIRPORT COMPLEX ===
   const colliderRoots: THREE.Object3D[] = [];
@@ -1393,7 +1401,17 @@ export function buildWorld3D(
     colliderRoots.push(perimeterBuilt.colliderGroup);
   }
 
-  // Bake FINAL solid 3D triangle collider covering BOTH airports + ALL stunt ramps + 360° loops + ALL solid bridges!
+  // === Extracted Real 3D Flagship ATC Control Tower (58m tall vs 48m Godzilla!) ===
+  const towerBeacons: THREE.Mesh[] = [];
+  if (extraAssets?.airportTowerTemplate) {
+    const heroTower = instantiateAirportTower(extraAssets.airportTowerTemplate, 58);
+    heroTower.group.position.set(1216, 0, 400);
+    root.add(heroTower.group);
+    colliderRoots.push(heroTower.group);
+    towerBeacons.push(heroTower.beacon);
+  }
+
+  // Bake FINAL solid 3D triangle collider covering BOTH airports + ALL stunt ramps + 360° loops + ALL solid bridges + ATC tower!
   const collider = colliderRoots.length > 0 ? new AirportTerrainCollider(colliderRoots, stuntLoops) : null;
 
   // === Elevated Inter-Airport Monorail Bridge linking BOTH 1:1 Real 3D Airports ===
@@ -1500,11 +1518,11 @@ export function buildWorld3D(
     if (ac.kind === 'CESSNA' && extraAssets?.cessnaTemplate) {
       m = instantiateCessna(extraAssets.cessnaTemplate);
     } else if (ac.kind === 'PASSENGER_JET' && beaverCatalog) {
-      m = instantiateBeaverAsset(beaverCatalog, 'boeing_747', 52, 'lengthX', { rotY: Math.PI / 2 });
+      m = instantiateBeaverAsset(beaverCatalog, 'boeing_747', 68, 'lengthX', { rotY: Math.PI / 2 });
     } else if ((ac.kind === 'PRIVATE_JET_1' || ac.kind === 'PRIVATE_JET_2') && beaverCatalog) {
-      m = instantiateBeaverAsset(beaverCatalog, 'learjet', 16.5, 'lengthX', { rotY: Math.PI / 2 });
+      m = instantiateBeaverAsset(beaverCatalog, 'learjet', 19.5, 'lengthX', { rotY: Math.PI / 2 });
     } else if (ac.kind === 'HELICOPTER' && beaverCatalog) {
-      m = instantiateBeaverAsset(beaverCatalog, 'helicopter', 14.0, 'lengthX', { rotY: Math.PI / 2 });
+      m = instantiateBeaverAsset(beaverCatalog, 'helicopter', 16.0, 'lengthX', { rotY: Math.PI / 2 });
     }
     if (!m) m = buildAircraftModel(ac, mats);
     m.position.set(ac.x * s, 0, ac.y * s);
@@ -1520,12 +1538,24 @@ export function buildWorld3D(
     let m: THREE.Group | null = null;
     if (p.kind === 'FUEL_TRUCK' && extraAssets?.fuelTruckTemplate) {
       m = instantiateFuelTruck(extraAssets.fuelTruckTemplate);
+    } else if (vanCatalog) {
+      if (p.kind === 'POLICE_VAN') {
+        m = instantiateServiceVan(vanCatalog, 'police', 6.4);
+      } else if (p.kind === 'FIRE_VAN') {
+        m = instantiateServiceVan(vanCatalog, 'fire', 6.4);
+      } else if (p.kind === 'MAIL_VAN') {
+        m = instantiateServiceVan(vanCatalog, 'mail', 6.4);
+      } else if (p.kind === 'TRANSPORT_VAN') {
+        m = instantiateServiceVan(vanCatalog, 'transport', 7.0);
+      } else if (p.kind === 'TOWER_VAN') {
+        m = instantiateServiceVan(vanCatalog, 'transport', 6.4);
+      }
     }
     if (!m && beaverCatalog) {
       const idx = parseInt(p.id.replace(/\D+/g, ''), 10) || 0;
       switch (p.kind) {
         case 'STAIRS':
-          m = instantiateBeaverAsset(beaverCatalog, 'mobile_stairs', 5.2, 'height');
+          m = instantiateBeaverAsset(beaverCatalog, 'mobile_stairs', 5.8, 'height');
           break;
         case 'RADAR':
           m = instantiateBeaverAsset(beaverCatalog, 'radar_dish', 9.5, 'height');
@@ -1687,7 +1717,7 @@ export function buildWorld3D(
   const borderBuilt = buildMountainBorder(mats, extraAssets?.heroMountainTemplate);
   const mountainBorderGroup = borderBuilt.group;
   root.add(mountainBorderGroup);
-  beaconLights.push(...borderBuilt.beacons, ...perimeterBuilt.beacons);
+  beaconLights.push(...borderBuilt.beacons, ...perimeterBuilt.beacons, ...towerBeacons);
 
   const portalLights: THREE.Mesh[] = [];
   // North connector highway tunnel portal
